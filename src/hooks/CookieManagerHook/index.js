@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from "react";
+
 const CookieContext = createContext();
 
 export const CookieProvider = ({ children }) => {
@@ -6,7 +7,7 @@ export const CookieProvider = ({ children }) => {
         if (typeof window !== "undefined") {
             return document.cookie.split("; ").reduce((acc, cookie) => {
                 const [key, value] = cookie.split("=");
-                acc[key] = value;
+                acc[key] = decodeURIComponent(value);
                 return acc;
             }, {});
         } else {
@@ -14,24 +15,27 @@ export const CookieProvider = ({ children }) => {
         }
     });
 
-    // Update cookies state when document.cookie changes
     useEffect(() => {
         const updateCookies = () => {
-            setCookies(document.cookie.split("; ").reduce((acc, cookie) => {
+            setCookies(
+                document.cookie.split("; ").reduce((acc, cookie) => {
                     const [key, value] = cookie.split("=");
-                    acc[key] = value;
+                    acc[key] = decodeURIComponent(value);
                     return acc;
                 }, {})
             );
         };
+
         const handleStorageEvent = (event) => {
             if (event.key === "cookie_change") {
                 updateCookies();
             }
         };
-        window.addEventListener("storage", updateCookies);
+
+        window.addEventListener("storage", handleStorageEvent);
+
         return () => {
-            window.removeEventListener("storage", updateCookies);
+            window.removeEventListener("storage", handleStorageEvent);
         };
     }, []);
 
@@ -43,30 +47,71 @@ export const CookieProvider = ({ children }) => {
         if (!name || !value) {
             throw new Error("Both name and value are required to set a cookie");
         }
-        let cookieString = `${name}=${value}`;
-        if (options.expires) {
-            cookieString += `; expires=${options.expires}`;
+
+        const encodedValue = encodeURIComponent(value);
+        let cookieString = `${name}=${encodedValue}`;
+
+        if (options.maxAge) {
+            const expires = new Date(Date.now() + options.maxAge * 1000);
+            cookieString += `; expires=${expires.toUTCString()}`;
         }
+
         if (options.path) {
             cookieString += `; path=${options.path}`;
         }
+
         if (options.domain) {
             cookieString += `; domain=${options.domain}`;
         }
-        if (options.secure) {
+
+        if (options.secure || (typeof window !== "undefined" && window.location.protocol === "https:")) {
             cookieString += "; secure";
         }
+
+        if (options.sameSite) {
+            cookieString += `; samesite=${options.sameSite}`;
+        }
+
         document.cookie = cookieString;
     };
 
-    const deleteCookie = (name) => {
+    const deleteCookie = (name, options = {}) => {
         if (!name) {
             throw new Error("Name is required to delete a cookie");
         }
-        document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/`;
+
+        const deleteOptions = {
+            ...options,
+            expires: "Thu, 01 Jan 1970 00:00:00 UTC",
+        };
+
+        setCookie(name, "", deleteOptions);
     };
+
+    const getAllCookies = () => {
+        return cookies;
+    };
+
+    const clearAllCookies = () => {
+        Object.keys(cookies).forEach((name) => deleteCookie(name));
+    };
+
+    const hasCookie = (name) => {
+        return cookies.hasOwnProperty(name);
+    };
+
     return (
-        <CookieContext.Provider value={{ cookies, getCookie, setCookie, deleteCookie }}>
+        <CookieContext.Provider
+            value={{
+                cookies,
+                getCookie,
+                setCookie,
+                deleteCookie,
+                getAllCookies,
+                clearAllCookies,
+                hasCookie,
+            }}
+        >
             {children}
         </CookieContext.Provider>
     );
@@ -83,11 +128,14 @@ export const useCookies = () => {
 export const useCookie = (name) => {
     const { cookies, getCookie, setCookie, deleteCookie } = useCookies();
     const value = getCookie(name);
+
     const setValue = (newValue, options) => {
         setCookie(name, newValue, options);
     };
-    const removeValue = () => {
-        deleteCookie(name);
+
+    const removeValue = (options) => {
+        deleteCookie(name, options);
     };
+
     return [value, setValue, removeValue];
 };
