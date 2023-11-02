@@ -45,7 +45,7 @@ export const CookieProvider = ({children, cookies: initialCookies = {}}) => {
     }, []);
 
     const getCookie = (name) => {
-        return cookies[name];
+        return cookies[name] ? decodeURIComponent(cookies[name]) : undefined;
     };
 
     const setCookie = (name, value, options = {}) => {
@@ -69,12 +69,19 @@ export const CookieProvider = ({children, cookies: initialCookies = {}}) => {
             cookieString += `; domain=${options.domain}`;
         }
 
-        if (options.secure || (typeof window !== "undefined" && window.location.protocol === "https:")) {
+        if (
+            options.secure ||
+            (typeof window !== "undefined" && window.location.protocol === "https:")
+        ) {
             cookieString += "; secure";
         }
 
         if (options.sameSite) {
             cookieString += `; samesite=${options.sameSite}`;
+        }
+
+        if (options.httpOnly) {
+            cookieString += "; httponly";
         }
 
         if (typeof window !== "undefined") {
@@ -83,7 +90,7 @@ export const CookieProvider = ({children, cookies: initialCookies = {}}) => {
 
         setCookies((prevCookies) => ({
             ...prevCookies,
-            [name]: value,
+            [name]: encodedValue,
         }));
     };
 
@@ -106,7 +113,10 @@ export const CookieProvider = ({children, cookies: initialCookies = {}}) => {
     };
 
     const getAllCookies = () => {
-        return cookies;
+        return Object.entries(cookies).reduce((acc, [key, value]) => {
+            acc[key] = decodeURIComponent(value);
+            return acc;
+        }, {});
     };
 
     const clearAllCookies = () => {
@@ -118,21 +128,40 @@ export const CookieProvider = ({children, cookies: initialCookies = {}}) => {
     };
 
     const updateCookie = (name, value, options = {}) => {
-        if (!hasCookie(name)) {
-            throw new Error(`Cookie '${name}' does not exist`);
-        }
-
         setCookie(name, value, options);
     };
 
+    const filterCookies = (predicate) => {
+        return Object.entries(cookies).reduce((acc, [key, value]) => {
+            if (predicate(key, decodeURIComponent(value))) {
+                acc[key] = decodeURIComponent(value);
+            }
+            return acc;
+        }, {});
+    };
+
+    const serializeCookies = () => {
+        return JSON.stringify(getAllCookies());
+    };
+
+    const deserializeCookies = (serializedCookies) => {
+        const parsedCookies = JSON.parse(serializedCookies);
+        Object.entries(parsedCookies).forEach(([key, value]) => {
+            setCookie(key, value);
+        });
+    };
+
     const cookieNames = Object.keys(cookies);
-    const cookieValues = Object.values(cookies);
-    const cookieEntries = Object.entries(cookies);
+    const cookieValues = Object.values(cookies).map(decodeURIComponent);
+    const cookieEntries = Object.entries(cookies).map(([key, value]) => [
+        key,
+        decodeURIComponent(value),
+    ]);
 
     return (
         <CookieContext.Provider
             value={{
-                cookies,
+                cookies: getAllCookies(),
                 getCookie,
                 setCookie,
                 deleteCookie,
@@ -140,6 +169,9 @@ export const CookieProvider = ({children, cookies: initialCookies = {}}) => {
                 clearAllCookies,
                 hasCookie,
                 updateCookie,
+                filterCookies,
+                serializeCookies,
+                deserializeCookies,
                 cookieNames,
                 cookieValues,
                 cookieEntries,
@@ -159,8 +191,8 @@ export const useCookies = () => {
 };
 
 export const useCookie = (name) => {
-    const {cookies, getCookie, setCookie, deleteCookie, updateCookie} = useCookies();
-    const value = getCookie(name);
+    const {cookies, setCookie, deleteCookie, updateCookie} = useCookies();
+    const value = cookies[name];
 
     const setValue = (newValue, options) => {
         setCookie(name, newValue, options);
