@@ -5,11 +5,7 @@ const CookieContext = createContext();
 export const CookieProvider = ({children, cookies: initialCookies = {}}) => {
     const [cookies, setCookies] = useState(() => {
         if (typeof window !== "undefined") {
-            return document.cookie.split("; ").reduce((acc, cookie) => {
-                const [key, value] = cookie.split("=");
-                acc[key] = decodeURIComponent(value);
-                return acc;
-            }, initialCookies);
+            return parseCookies(document.cookie, initialCookies);
         } else {
             return initialCookies;
         }
@@ -19,11 +15,7 @@ export const CookieProvider = ({children, cookies: initialCookies = {}}) => {
         const updateCookies = () => {
             setCookies((prevCookies) => ({
                 ...prevCookies,
-                ...document.cookie.split("; ").reduce((acc, cookie) => {
-                    const [key, value] = cookie.split("=");
-                    acc[key] = decodeURIComponent(value);
-                    return acc;
-                }, {}),
+                ...parseCookies(document.cookie),
             }));
         };
 
@@ -50,7 +42,8 @@ export const CookieProvider = ({children, cookies: initialCookies = {}}) => {
 
     const setCookie = (name, value, options = {}) => {
         if (!name || value === undefined) {
-            throw new Error("Both name and value are required to set a cookie");
+            console.warn("Both name and value are required to set a cookie");
+            return;
         }
 
         const encodedValue = encodeURIComponent(value);
@@ -96,7 +89,8 @@ export const CookieProvider = ({children, cookies: initialCookies = {}}) => {
 
     const deleteCookie = (name, options = {}) => {
         if (!name) {
-            throw new Error("Name is required to delete a cookie");
+            console.warn("Name is required to delete a cookie");
+            return;
         }
 
         const deleteOptions = {
@@ -145,10 +139,14 @@ export const CookieProvider = ({children, cookies: initialCookies = {}}) => {
     };
 
     const deserializeCookies = (serializedCookies) => {
-        const parsedCookies = JSON.parse(serializedCookies);
-        Object.entries(parsedCookies).forEach(([key, value]) => {
-            setCookie(key, value);
-        });
+        try {
+            const parsedCookies = JSON.parse(serializedCookies);
+            Object.entries(parsedCookies).forEach(([key, value]) => {
+                setCookie(key, value);
+            });
+        } catch (error) {
+            console.error("Failed to deserialize cookies:", error);
+        }
     };
 
     const cookieNames = Object.keys(cookies);
@@ -207,4 +205,13 @@ export const useCookie = (name) => {
     };
 
     return [value, setValue, removeValue, updateValue];
+};
+
+// Helper function to parse cookies
+const parseCookies = (cookieString, initialCookies = {}) => {
+    return cookieString.split("; ").reduce((acc, cookie) => {
+        const [key, value] = cookie.split("=");
+        acc[key] = decodeURIComponent(value);
+        return acc;
+    }, initialCookies);
 };
