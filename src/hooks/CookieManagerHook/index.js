@@ -156,6 +156,27 @@ export const CookieProvider = ({children, cookies: initialCookies = {}}) => {
         decodeURIComponent(value),
     ]);
 
+    const cookieCount = cookieNames.length;
+
+    const hasCookieValue = (value) => {
+        return cookieValues.includes(value);
+    };
+
+    const getCookiesByPattern = (pattern) => {
+        const regex = new RegExp(pattern);
+        return filterCookies((name) => regex.test(name));
+    };
+
+    const setMultipleCookies = (cookieMap, options = {}) => {
+        Object.entries(cookieMap).forEach(([name, value]) => {
+            setCookie(name, value, options);
+        });
+    };
+
+    const deleteMultipleCookies = (names, options = {}) => {
+        names.forEach((name) => deleteCookie(name, options));
+    };
+
     return (
         <CookieContext.Provider
             value={{
@@ -173,6 +194,11 @@ export const CookieProvider = ({children, cookies: initialCookies = {}}) => {
                 cookieNames,
                 cookieValues,
                 cookieEntries,
+                cookieCount,
+                hasCookieValue,
+                getCookiesByPattern,
+                setMultipleCookies,
+                deleteMultipleCookies,
             }}
         >
             {children}
