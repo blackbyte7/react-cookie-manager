@@ -2,9 +2,9 @@ import React, {createContext, useContext, useEffect, useState} from "react";
 
 const CookieContext = createContext();
 
-export const CookieProvider = ({children, cookies: initialCookies = {}}) => {
+export const CookieProvider = ({children, cookies: initialCookies = {}, environment = "browser"}) => {
     const [cookies, setCookies] = useState(() => {
-        if (typeof window !== "undefined") {
+        if (environment === "browser" && typeof window !== "undefined") {
             return parseCookies(document.cookie, initialCookies);
         } else {
             return initialCookies;
@@ -25,18 +25,23 @@ export const CookieProvider = ({children, cookies: initialCookies = {}}) => {
             }
         };
 
-        if (typeof window !== "undefined") {
+        if (environment === "browser" && typeof window !== "undefined") {
             window.addEventListener("storage", handleStorageEvent);
         }
 
         return () => {
-            if (typeof window !== "undefined") {
+            if (environment === "browser" && typeof window !== "undefined") {
                 window.removeEventListener("storage", handleStorageEvent);
             }
         };
-    }, []);
+    }, [environment]);
 
     const getCookie = (name) => {
+        if (!name) {
+            console.warn("Name is required to get a cookie");
+            return undefined;
+        }
+
         return cookies[name] ? decodeURIComponent(cookies[name]) : undefined;
     };
 
@@ -64,7 +69,7 @@ export const CookieProvider = ({children, cookies: initialCookies = {}}) => {
 
         if (
             options.secure ||
-            (typeof window !== "undefined" && window.location.protocol === "https:")
+            (environment === "browser" && typeof window !== "undefined" && window.location.protocol === "https:")
         ) {
             cookieString += "; secure";
         }
@@ -77,7 +82,7 @@ export const CookieProvider = ({children, cookies: initialCookies = {}}) => {
             cookieString += "; httponly";
         }
 
-        if (typeof window !== "undefined") {
+        if (environment === "browser" && typeof window !== "undefined") {
             document.cookie = cookieString;
         }
 
@@ -118,14 +123,29 @@ export const CookieProvider = ({children, cookies: initialCookies = {}}) => {
     };
 
     const hasCookie = (name) => {
+        if (!name) {
+            console.warn("Name is required to check if a cookie exists");
+            return false;
+        }
+
         return cookies.hasOwnProperty(name);
     };
 
     const updateCookie = (name, value, options = {}) => {
+        if (!name || value === undefined) {
+            console.warn("Both name and value are required to update a cookie");
+            return;
+        }
+
         setCookie(name, value, options);
     };
 
     const filterCookies = (predicate) => {
+        if (typeof predicate !== "function") {
+            console.warn("Predicate must be a function");
+            return {};
+        }
+
         return Object.entries(cookies).reduce((acc, [key, value]) => {
             if (predicate(key, decodeURIComponent(value))) {
                 acc[key] = decodeURIComponent(value);
@@ -139,6 +159,11 @@ export const CookieProvider = ({children, cookies: initialCookies = {}}) => {
     };
 
     const deserializeCookies = (serializedCookies) => {
+        if (typeof serializedCookies !== "string") {
+            console.warn("Serialized cookies must be a string");
+            return;
+        }
+
         try {
             const parsedCookies = JSON.parse(serializedCookies);
             Object.entries(parsedCookies).forEach(([key, value]) => {
@@ -159,21 +184,40 @@ export const CookieProvider = ({children, cookies: initialCookies = {}}) => {
     const cookieCount = cookieNames.length;
 
     const hasCookieValue = (value) => {
+        if (value === undefined) {
+            console.warn("Value is required to check if a cookie exists by value");
+            return false;
+        }
+
         return cookieValues.includes(value);
     };
 
     const getCookiesByPattern = (pattern) => {
-        const regex = new RegExp(pattern);
-        return filterCookies((name) => regex.test(name));
+        if (!(pattern instanceof RegExp)) {
+            console.warn("Pattern must be a regular expression");
+            return {};
+        }
+
+        return filterCookies((name) => pattern.test(name));
     };
 
     const setMultipleCookies = (cookieMap, options = {}) => {
+        if (typeof cookieMap !== "object" || cookieMap === null) {
+            console.warn("Cookie map must be an object");
+            return;
+        }
+
         Object.entries(cookieMap).forEach(([name, value]) => {
             setCookie(name, value, options);
         });
     };
 
     const deleteMultipleCookies = (names, options = {}) => {
+        if (!Array.isArray(names)) {
+            console.warn("Names must be an array");
+            return;
+        }
+
         names.forEach((name) => deleteCookie(name, options));
     };
 
