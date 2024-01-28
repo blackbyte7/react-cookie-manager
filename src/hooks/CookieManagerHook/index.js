@@ -1,4 +1,5 @@
 import React, {createContext, useCallback, useContext, useEffect, useMemo, useState} from "react";
+import CryptoJS from 'crypto-js';
 
 /**
  * @typedef {Object} CookieOptions
@@ -64,6 +65,46 @@ const logger = {
 };
 
 /**
+ * Secure key management system
+ */
+class KeyManagementSystem {
+    constructor() {
+        this.key = null;
+    }
+
+    /**
+     * Initialize the key management system
+     * @returns {Promise<void>}
+     */
+    async initialize() {
+        // In a real-world scenario, this might involve fetching a key from a secure key management service
+        this.key = await this.generateKey();
+    }
+
+    /**
+     * Generate a secure key
+     * @returns {Promise<string>}
+     */
+    async generateKey() {
+        // In a real-world scenario, this would be a more secure key generation process
+        return CryptoJS.lib.WordArray.random(256 / 8).toString();
+    }
+
+    /**
+     * Get the current key
+     * @returns {string}
+     */
+    getKey() {
+        if (!this.key) {
+            throw new Error("Key management system not initialized");
+        }
+        return this.key;
+    }
+}
+
+const keyManagementSystem = new KeyManagementSystem();
+
+/**
  * CookieProvider component for managing cookies
  * @param {Object} props - The component props
  * @param {React.ReactNode} props.children - The child components
@@ -91,6 +132,14 @@ export const CookieProvider = ({children, cookies: initialCookies = {}, environm
         [COOKIE_CATEGORIES.ANALYTICS]: false,
         [COOKIE_CATEGORIES.MARKETING]: false
     });
+
+    useEffect(() => {
+        const initializeKeyManagement = async () => {
+            await keyManagementSystem.initialize();
+        };
+
+        initializeKeyManagement();
+    }, []);
 
     useEffect(() => {
         const updateCookies = () => {
@@ -122,25 +171,35 @@ export const CookieProvider = ({children, cookies: initialCookies = {}, environm
     }, [environment]);
 
     /**
-     * Encrypt a value using XOR encryption
+     * Encrypt a value using AES encryption
      * @param {string} value - The value to encrypt
      * @returns {string} The encrypted value
      */
     const encryptValue = useCallback((value) => {
-        const key = "secretkey";
-        return value.split('').map((char, index) =>
-            String.fromCharCode(char.charCodeAt(0) ^ key.charCodeAt(index % key.length))
-        ).join('');
+        try {
+            const key = keyManagementSystem.getKey();
+            return CryptoJS.AES.encrypt(value, key).toString();
+        } catch (error) {
+            logger.error(`Failed to encrypt value: ${error.message}`);
+            return value;
+        }
     }, []);
 
     /**
-     * Decrypt a value using XOR decryption
+     * Decrypt a value using AES decryption
      * @param {string} value - The value to decrypt
      * @returns {string} The decrypted value
      */
     const decryptValue = useCallback((value) => {
-        return encryptValue(value); // XOR encryption is reversible with the same key
-    }, [encryptValue]);
+        try {
+            const key = keyManagementSystem.getKey();
+            const bytes = CryptoJS.AES.decrypt(value, key);
+            return bytes.toString(CryptoJS.enc.Utf8);
+        } catch (error) {
+            logger.error(`Failed to decrypt value: ${error.message}`);
+            return value;
+        }
+    }, []);
 
     /**
      * Get a cookie by name
