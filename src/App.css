@@ -1039,3 +1039,22 @@ body.dark-mode .modal-close:hover {
     width: 100%;
   }
 }
+
+.sidebar-nav button.nav-link {
+  display: flex;
+  align-items: center;
+  padding: 0.75rem 1.5rem;
+  background: none;
+  border: none;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  color: var(--text-color);
+  transition: background-color var(--transition-speed), color var(--transition-speed);
+}
+
+.sidebar-nav button.nav-link:hover,
+.sidebar-nav li.active button.nav-link {
+  background-color: rgba(59, 130, 246, 0.1);
+  color: var(--primary-color);
+}

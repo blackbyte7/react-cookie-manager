@@ -239,12 +239,17 @@ export const CookieProvider = ({
 
         try {
             if (batchedCookies.length > 0) {
-                if (environment === "browser" && typeof window !== "undefined" && storageMechanism === "cookies") {
+                // Get the current storage mechanism at the time the function is called
+                const currentMechanism = environment === "browser" && typeof window !== "undefined"
+                    ? (cookiesEnabled ? "cookies" : (useLocalStorageFallback && window.localStorage ? "localStorage" : "memory"))
+                    : "memory";
+
+                if (environment === "browser" && typeof window !== "undefined" && currentMechanism === "cookies") {
                     // Apply all batched cookies at once
                     batchedCookies.forEach(({cookieString}) => {
                         document.cookie = cookieString;
                     });
-                } else if (storageMechanism === "localStorage") {
+                } else if (currentMechanism === "localStorage") {
                     // Apply all batched cookies to localStorage
                     batchedCookies.forEach(({name, encodedValue}) => {
                         localStorage.setItem(`cookie_${name}`, encodedValue);
@@ -270,7 +275,8 @@ export const CookieProvider = ({
             setBatchedCookies([]);
             return false;
         }
-    }, [batchMode, batchedCookies, environment]);
+    }, [batchMode, batchedCookies, environment, cookiesEnabled, useLocalStorageFallback]);
+    
 
     // Test if cookies are enabled
     useEffect(() => {
@@ -355,23 +361,32 @@ export const CookieProvider = ({
             }
         }, initTimeout);
 
+        let mounted = true;
+
         const initializeKeyManagement = async () => {
             try {
                 await keyManagementSystem.initialize();
-                setIsInitialized(true);
-                logger.info("CookieProvider initialized successfully");
+                if (mounted) {
+                    setIsInitialized(true);
+                    logger.info("CookieProvider initialized successfully");
+                }
             } catch (error) {
-                logger.error(`Failed to initialize CookieProvider: ${error.message}`);
-                // Still initialize to avoid blocking the UI
-                setIsInitialized(true);
+                if (mounted) {
+                    logger.error(`Failed to initialize CookieProvider: ${error.message}`);
+                    // Still initialize to avoid blocking the UI
+                    setIsInitialized(true);
+                }
             }
         };
 
         initializeKeyManagement();
 
-        // Clean up timeout
-        return () => clearTimeout(timeoutId);
-    }, [initTimeout]);
+        // Clean up timeout and prevent state updates after unmount
+        return () => {
+            mounted = false;
+            clearTimeout(timeoutId);
+        };
+    }, [initTimeout, isInitialized]);
 
     /**
      * Encrypt a value

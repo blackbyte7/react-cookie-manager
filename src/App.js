@@ -50,6 +50,7 @@ const Header = () => {
     );
 };
 
+// In src/App.js, replace the sidebar navigation with buttons:
 const Sidebar = ({activeTab, setActiveTab}) => {
     return (
         <aside className="sidebar">
@@ -62,28 +63,28 @@ const Sidebar = ({activeTab, setActiveTab}) => {
             <nav className="sidebar-nav">
                 <ul>
                     <li className={activeTab === "dashboard" ? "active" : ""}>
-                        <a href="#" onClick={(e) => {
-                            e.preventDefault();
-                            setActiveTab("dashboard")
-                        }}>
+                        <button
+                            className="nav-link"
+                            onClick={() => setActiveTab("dashboard")}
+                        >
                             Dashboard
-                        </a>
+                        </button>
                     </li>
                     <li className={activeTab === "consent-management" ? "active" : ""}>
-                        <a href="#" onClick={(e) => {
-                            e.preventDefault();
-                            setActiveTab("consent-management")
-                        }}>
+                        <button
+                            className="nav-link"
+                            onClick={() => setActiveTab("consent-management")}
+                        >
                             Consent Settings
-                        </a>
+                        </button>
                     </li>
                     <li className={activeTab === "documentation" ? "active" : ""}>
-                        <a href="#" onClick={(e) => {
-                            e.preventDefault();
-                            setActiveTab("documentation")
-                        }}>
+                        <button
+                            className="nav-link"
+                            onClick={() => setActiveTab("documentation")}
+                        >
                             Documentation
-                        </a>
+                        </button>
                     </li>
                 </ul>
             </nav>
