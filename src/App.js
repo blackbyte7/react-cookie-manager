@@ -50,7 +50,6 @@ const Header = () => {
     );
 };
 
-// In src/App.js, replace the sidebar navigation with buttons:
 const Sidebar = ({activeTab, setActiveTab}) => {
     return (
         <aside className="sidebar">
@@ -145,7 +144,6 @@ const Dashboard = () => {
     );
 };
 
-// New component for consent management
 const ConsentManager = () => {
     const {cookieConsent, setConsentForCategory, COOKIE_CATEGORIES} = useCookies();
     const [consentUpdated, setConsentUpdated] = useState(false);
@@ -153,8 +151,6 @@ const ConsentManager = () => {
     const handleConsentChange = (category, value) => {
         setConsentForCategory(category, value);
         setConsentUpdated(true);
-
-        // Hide the success message after 3 seconds
         setTimeout(() => {
             setConsentUpdated(false);
         }, 3000);
@@ -275,7 +271,6 @@ const ConsentManager = () => {
     );
 };
 
-// New component for documentation
 const Documentation = () => {
     return (
         <div className="dashboard-container">
@@ -416,14 +411,12 @@ const CookieForm = () => {
             setSameSite("strict");
             setCategory(COOKIE_CATEGORIES.ESSENTIAL);
 
-            // Auto-hide notification after 3 seconds
             setTimeout(() => {
                 setNotification({show: false, type: "", message: ""});
             }, 3000);
         } else {
             let errorMessage = "Failed to create cookie. Please check your inputs.";
 
-            // Give more specific error message when consent is the issue
             if (category !== COOKIE_CATEGORIES.ESSENTIAL && !cookieConsent[category]) {
                 errorMessage = `Cannot create ${category} cookie: Consent not given. Enable it in Consent Settings.`;
             }
@@ -610,7 +603,6 @@ const CookieList = () => {
     const [searchTerm, setSearchTerm] = useState("");
     const [filteredCookies, setFilteredCookies] = useState({});
 
-    // New state for cookie editing
     const [editingCookie, setEditingCookie] = useState(null);
     const [editValue, setEditValue] = useState("");
     const [editNotification, setEditNotification] = useState({show: false, message: ""});
@@ -635,14 +627,12 @@ const CookieList = () => {
         setIsConfirmingClear(false);
     };
 
-    // Handler to open the edit modal
     const handleEditClick = (name) => {
         const value = getCookie(name);
         setEditValue(value || "");
         setEditingCookie(name);
     };
 
-    // Handler to save cookie edits
     const handleSaveEdit = () => {
         const success = updateCookie(editingCookie, editValue);
 
@@ -652,12 +642,10 @@ const CookieList = () => {
                 message: `Cookie "${editingCookie}" was successfully updated!`
             });
 
-            // Auto-hide notification after 3 seconds
             setTimeout(() => {
                 setEditNotification({show: false, message: ""});
             }, 3000);
 
-            // Close the modal
             setEditingCookie(null);
         } else {
             setEditNotification({
@@ -723,7 +711,6 @@ const CookieList = () => {
                 </div>
             </div>
 
-            {/* Edit success notification */}
             {editNotification.show && (
                 <div className="notification success">
                     {editNotification.message}
@@ -773,7 +760,6 @@ const CookieList = () => {
                 )}
             </div>
 
-            {/* Edit Cookie Modal */}
             {editingCookie && (
                 <div className="cookie-edit-modal-overlay">
                     <div className="cookie-edit-modal">

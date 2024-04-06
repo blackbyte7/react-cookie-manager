@@ -100,7 +100,7 @@ export const parseCookies = (cookieString, initialCookies = {}) => {
             .reduce((acc, cookie) => {
                 const [keyPart, ...valueParts] = cookie.trim().split('=');
                 const key = keyPart.trim();
-                const value = valueParts.join('='); // Handle values containing '='
+                const value = valueParts.join('=');
 
                 if (key && value !== undefined) {
                     acc[key] = value;
@@ -145,7 +145,6 @@ class KeyManagementSystem {
                 this.isInitialized = true;
                 logger.info('Key management system initialized successfully');
             } catch (error) {
-                // Fallback to a new key if there's any error
                 logger.error(`Failed to initialize key: ${error.message}`);
                 this.key = CryptoJS.lib.WordArray.random(256 / 8).toString();
                 this.isInitialized = true;
@@ -235,28 +234,24 @@ export const CookieProvider = ({
      * @returns {boolean} Whether the batch was applied successfully
      */
     const endBatch = useCallback(() => {
-        if (!batchMode) return true; // No-op if not in batch mode
+        if (!batchMode) return true;
 
         try {
             if (batchedCookies.length > 0) {
-                // Get the current storage mechanism at the time the function is called
                 const currentMechanism = environment === "browser" && typeof window !== "undefined"
                     ? (cookiesEnabled ? "cookies" : (useLocalStorageFallback && window.localStorage ? "localStorage" : "memory"))
                     : "memory";
 
                 if (environment === "browser" && typeof window !== "undefined" && currentMechanism === "cookies") {
-                    // Apply all batched cookies at once
                     batchedCookies.forEach(({cookieString}) => {
                         document.cookie = cookieString;
                     });
                 } else if (currentMechanism === "localStorage") {
-                    // Apply all batched cookies to localStorage
                     batchedCookies.forEach(({name, encodedValue}) => {
                         localStorage.setItem(`cookie_${name}`, encodedValue);
                     });
                 }
 
-                // Update state once for all cookies
                 setCookies(prevCookies => {
                     const newCookies = {...prevCookies};
                     batchedCookies.forEach(({name, encodedValue}) => {
@@ -276,7 +271,7 @@ export const CookieProvider = ({
             return false;
         }
     }, [batchMode, batchedCookies, environment, cookiesEnabled, useLocalStorageFallback]);
-    
+
 
     // Test if cookies are enabled
     useEffect(() => {
@@ -311,9 +306,7 @@ export const CookieProvider = ({
 
     // Update endBatch when storageMechanism changes
     useEffect(() => {
-        // This ensures endBatch has access to the latest storageMechanism value
         if (batchMode && batchedCookies.length > 0) {
-            // Re-trigger end batch with new storageMechanism
             endBatch();
         }
     }, [storageMechanism, batchMode, batchedCookies.length, endBatch]);
@@ -328,11 +321,10 @@ export const CookieProvider = ({
                 for (let i = 0; i < localStorage.length; i++) {
                     const key = localStorage.key(i);
                     if (key && key.startsWith('cookie_') && !key.endsWith('_expires')) {
-                        const name = key.substring(7); // Remove 'cookie_' prefix
+                        const name = key.substring(7);
                         const expiresKey = `cookie_${name}_expires`;
                         const expires = localStorage.getItem(expiresKey);
 
-                        // Check if cookie is expired
                         if (expires && parseInt(expires) <= now) {
                             localStorage.removeItem(key);
                             localStorage.removeItem(expiresKey);
@@ -353,7 +345,6 @@ export const CookieProvider = ({
     }, [storageMechanism]);
 
     useEffect(() => {
-        // Add initialization timeout to prevent infinite loading
         const timeoutId = setTimeout(() => {
             if (!isInitialized) {
                 logger.warn("Initialization timed out, using fallback mode");
@@ -373,7 +364,6 @@ export const CookieProvider = ({
             } catch (error) {
                 if (mounted) {
                     logger.error(`Failed to initialize CookieProvider: ${error.message}`);
-                    // Still initialize to avoid blocking the UI
                     setIsInitialized(true);
                 }
             }
@@ -381,7 +371,6 @@ export const CookieProvider = ({
 
         initializeKeyManagement();
 
-        // Clean up timeout and prevent state updates after unmount
         return () => {
             mounted = false;
             clearTimeout(timeoutId);
@@ -434,7 +423,6 @@ export const CookieProvider = ({
             return undefined;
         }
 
-        // For localStorage fallback, check expiration
         if (storageMechanism === "localStorage" && typeof window !== "undefined" && window.localStorage) {
             try {
                 const expiresKey = `cookie_${name}_expires`;
@@ -516,7 +504,6 @@ export const CookieProvider = ({
                 cookieString += "; httponly";
             }
 
-            // If in batch mode, store the cookie operation for later
             if (batchMode) {
                 setBatchedCookies(prevBatched => [
                     ...prevBatched,
@@ -525,7 +512,6 @@ export const CookieProvider = ({
                 return true;
             }
 
-            // Store based on mechanism
             if (storageMechanism === "cookies") {
                 if (environment === "browser" && typeof window !== "undefined") {
                     document.cookie = cookieString;
@@ -533,7 +519,6 @@ export const CookieProvider = ({
             } else if (storageMechanism === "localStorage") {
                 try {
                     localStorage.setItem(`cookie_${name}`, encodedValue);
-                    // Store expiration separately
                     if (restOptions.maxAge) {
                         const expires = Date.now() + restOptions.maxAge * 1000;
                         localStorage.setItem(`cookie_${name}_expires`, expires.toString());
@@ -626,14 +611,12 @@ export const CookieProvider = ({
         try {
             const cookieKeys = Object.keys(cookies);
 
-            // Start batch mode for better performance
             startBatch();
 
             cookieKeys.forEach((name) => {
                 deleteCookie(name);
             });
 
-            // End batch mode and apply changes
             endBatch();
 
             return true;
@@ -719,14 +702,12 @@ export const CookieProvider = ({
         try {
             const parsedCookies = JSON.parse(serializedCookies);
 
-            // Start batch mode for better performance
             startBatch();
 
             Object.entries(parsedCookies).forEach(([key, value]) => {
                 setCookie(key, value);
             });
 
-            // End batch mode and apply changes
             endBatch();
 
             return true;
@@ -832,12 +813,8 @@ export const CookieProvider = ({
         }
 
         try {
-            // Start batch mode for better performance
             startBatch();
-
             names.forEach((name) => deleteCookie(name, options));
-
-            // End batch mode and apply changes
             endBatch();
 
             return true;
@@ -865,7 +842,6 @@ export const CookieProvider = ({
                 [category]: consent
             }));
 
-            // If consent is revoked, delete all cookies in that category
             if (!consent) {
                 Object.entries(cookies).forEach(([name, value]) => {
                     if (getCookieCategory(name) === category) {
@@ -925,7 +901,7 @@ export const CookieProvider = ({
     const getCookieSizeStatus = useCallback(() => {
         const totalBytes = getTotalCookieSize();
         const percentUsed = (totalBytes / COOKIE_MAX_TOTAL_SIZE) * 100;
-        const atRisk = percentUsed > 80; // Warning at 80% capacity
+        const atRisk = percentUsed > 80;
 
         return {atRisk, percentUsed, totalBytes};
     }, [getTotalCookieSize]);
@@ -1012,10 +988,8 @@ export const CookieProvider = ({
         storageMechanism
     ]);
 
-    // Display a loading indicator while initializing but limit with a timeout
     if (!isInitialized) {
         logger.info("CookieProvider is initializing...");
-        // Instead of returning null, render a placeholder without hooks
         return (
             <div data-testid="cookie-provider-loading">
                 Initializing cookie manager...

@@ -370,10 +370,8 @@ describe('CookieManager', () => {
                 expect(screen.getByTestId('cookie-test-component')).toBeInTheDocument();
             });
 
-            // Set a cookie
             fireEvent.click(screen.getByTestId('set-cookie'));
 
-            // Get the cookie
             fireEvent.click(screen.getByTestId('get-cookie'));
 
             expect(screen.getByTestId('test-cookie-value').textContent).toBe('testValue');
@@ -390,13 +388,8 @@ describe('CookieManager', () => {
                 expect(screen.getByTestId('cookie-test-component')).toBeInTheDocument();
             });
 
-            // Set a cookie
             fireEvent.click(screen.getByTestId('set-cookie'));
-
-            // Delete the cookie
             fireEvent.click(screen.getByTestId('delete-cookie'));
-
-            // Check if the cookie exists
             fireEvent.click(screen.getByTestId('check-has-cookie'));
 
             expect(screen.getByTestId('has-cookie').textContent).toBe('false');
@@ -413,10 +406,7 @@ describe('CookieManager', () => {
                 expect(screen.getByTestId('cookie-test-component')).toBeInTheDocument();
             });
 
-            // Set multiple cookies
             fireEvent.click(screen.getByTestId('set-multiple-cookies'));
-
-            // Get all cookies
             fireEvent.click(screen.getByTestId('get-all-cookies'));
 
             const allCookies = JSON.parse(screen.getByTestId('all-cookies').textContent);
@@ -437,13 +427,8 @@ describe('CookieManager', () => {
                 expect(screen.getByTestId('cookie-test-component')).toBeInTheDocument();
             });
 
-            // Set a cookie
             fireEvent.click(screen.getByTestId('set-cookie'));
-
-            // Update the cookie
             fireEvent.click(screen.getByTestId('update-cookie'));
-
-            // Get the cookie
             fireEvent.click(screen.getByTestId('get-cookie'));
 
             expect(screen.getByTestId('test-cookie-value').textContent).toBe('updatedValue');
@@ -459,18 +444,12 @@ describe('CookieManager', () => {
             await waitFor(() => {
                 expect(screen.getByTestId('cookie-test-component')).toBeInTheDocument();
             });
-
-            // Set multiple cookies
-            fireEvent.click(screen.getByTestId('set-multiple-cookies'));
-
-            // Get cookie count
+            fireEvent.click(screen.getByTestId('set-multiple-cookies'))
             fireEvent.click(screen.getByTestId('get-cookie-count'));
             expect(screen.getByTestId('cookie-count').textContent).toBe('3');
 
-            // Clear all cookies
             fireEvent.click(screen.getByTestId('clear-all-cookies'));
 
-            // Get cookie count again
             fireEvent.click(screen.getByTestId('get-cookie-count'));
             expect(screen.getByTestId('cookie-count').textContent).toBe('0');
         });
@@ -488,19 +467,10 @@ describe('CookieManager', () => {
                 expect(screen.getByTestId('cookie-hook-component')).toBeInTheDocument();
             });
 
-            // Initially, the value should be undefined
             expect(screen.getByTestId('hook-cookie-value').textContent).toBe('undefined');
-
-            // Set the cookie
             fireEvent.click(screen.getByTestId('set-hook-cookie'));
-
-            // Value should be updated
             expect(screen.getByTestId('hook-cookie-value').textContent).toBe('hookValue');
-
-            // Remove the cookie
             fireEvent.click(screen.getByTestId('remove-hook-cookie'));
-
-            // Value should be undefined again
             expect(screen.getByTestId('hook-cookie-value').textContent).toBe('undefined');
         });
     });
@@ -517,30 +487,21 @@ describe('CookieManager', () => {
                 expect(screen.getByTestId('consent-component')).toBeInTheDocument();
             });
 
-            // Try to set an analytics cookie without consent
             fireEvent.click(screen.getByTestId('set-analytics-cookie'));
 
-            // Try to get the cookie
             fireEvent.click(screen.getByTestId('get-analytics-cookie'));
 
-            // Value should be empty because consent was not given
             expect(screen.getByTestId('analytics-value').textContent).toBe('');
 
-            // Give consent for analytics cookies
             fireEvent.click(screen.getByTestId('give-analytics-consent'));
 
-            // Check consent
             fireEvent.click(screen.getByTestId('get-consent'));
             const consent = JSON.parse(screen.getByTestId('current-consent').textContent);
             expect(consent.analytics).toBe(true);
 
-            // Try to set the analytics cookie again
             fireEvent.click(screen.getByTestId('set-analytics-cookie'));
 
-            // Get the cookie
             fireEvent.click(screen.getByTestId('get-analytics-cookie'));
-
-            // Now the value should be set
             expect(screen.getByTestId('analytics-value').textContent).toBe('analyticsValue');
         });
     });
@@ -557,10 +518,7 @@ describe('CookieManager', () => {
                 expect(screen.getByTestId('batch-component')).toBeInTheDocument();
             });
 
-            // Perform batch operation
             fireEvent.click(screen.getByTestId('do-batch-operation'));
-
-            // Get the batch cookies
             fireEvent.click(screen.getByTestId('get-batch-cookies'));
 
             const batchValues = JSON.parse(screen.getByTestId('batch-values').textContent);
@@ -585,18 +543,13 @@ describe('CookieManager', () => {
                 expect(screen.getByTestId('storage-component')).toBeInTheDocument();
             });
 
-            // Check the current storage mechanism
             expect(['cookies', 'localStorage', 'memory']).toContain(
                 screen.getByTestId('storage-mechanism').textContent
             );
 
-            // Set a cookie using the current mechanism
             fireEvent.click(screen.getByTestId('set-storage-cookie'));
-
-            // Get the cookie
             fireEvent.click(screen.getByTestId('get-storage-cookie'));
 
-            // Value should be retrieved correctly regardless of mechanism
             expect(screen.getByTestId('stored-value').textContent).toBe('storageValue');
         });
     });
@@ -630,12 +583,8 @@ describe('CookieManager', () => {
             await waitFor(() => {
                 expect(screen.getByTestId('error-component')).toBeInTheDocument();
             });
-
-            // Try to set a cookie without a name
             fireEvent.click(screen.getByTestId('set-cookie-no-name'));
-
             expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('Both name and value are required'));
-
             consoleSpy.mockRestore();
         });
 
@@ -644,7 +593,6 @@ describe('CookieManager', () => {
             });
             const originalSetItem = localStorage.setItem;
 
-            // Make localStorage.setItem throw an error
             localStorage.setItem = jest.fn().mockImplementation(() => {
                 throw new Error('Storage quota exceeded');
             });
@@ -659,7 +607,6 @@ describe('CookieManager', () => {
                 expect(screen.getByTestId('storage-component')).toBeInTheDocument();
             });
 
-            // If using localStorage, setting should trigger error handling
             if (screen.getByTestId('storage-mechanism').textContent === 'localStorage') {
                 fireEvent.click(screen.getByTestId('set-storage-cookie'));
                 expect(consoleSpy).toHaveBeenCalled();
@@ -683,13 +630,7 @@ describe('CookieManager', () => {
                 expect(screen.getByTestId('cookie-test-component')).toBeInTheDocument();
             });
 
-            // Set a cookie
             fireEvent.click(screen.getByTestId('set-cookie'));
-
-            // Cookie should be stored in encrypted form
-            //expect(document.cookie).toContain('encrypted_');
-
-            // But when retrieved, it should be decrypted
             fireEvent.click(screen.getByTestId('get-cookie'));
             expect(screen.getByTestId('test-cookie-value').textContent).toBe('testValue');
         });
