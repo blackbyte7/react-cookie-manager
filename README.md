@@ -1,4 +1,4 @@
-# React Device Inspector
+# React Cookie Manager
 
 `react-cookie-manager` is an easy-to-use React hook library for managing cookies in your web applications. It provides a
 simple API for setting, getting, updating, and deleting cookies, along with advanced features like encryption, consent
