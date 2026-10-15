@@ -28,9 +28,9 @@ const Header = () => {
 
     useEffect(() => {
         if (isDarkMode) {
-            document.body.classList.add('dark-mode');
+            document.body.classList.add("dark-mode");
         } else {
-            document.body.classList.remove('dark-mode');
+            document.body.classList.remove("dark-mode");
         }
     }, [isDarkMode]);
 
@@ -96,11 +96,15 @@ const Sidebar = ({activeTab, setActiveTab}) => {
 
 const Dashboard = () => {
     const {cookieCount, getTotalCookieSize, getCookieSizeStatus} = useCookies();
-    const [sizeStatus, setSizeStatus] = useState({atRisk: false, percentUsed: 0, totalBytes: 0});
+    const [sizeStatus, setSizeStatus] = useState({
+        atRisk: false,
+        percentUsed: 0,
+        totalBytes: 0
+    });
 
     useEffect(() => {
         setSizeStatus(getCookieSizeStatus());
-    }, [cookieCount, getCookieSizeStatus]);
+    }, [cookieCount, getTotalCookieSize, getCookieSizeStatus]);
 
     return (
         <div className="dashboard-container">
@@ -179,9 +183,9 @@ const ConsentManager = () => {
                 <div className="consent-manager">
                     <div className="consent-description">
                         <p>
-                            Cookie consent is required for certain types of cookies. Essential cookies are always
-                            enabled
-                            as they are necessary for the website to function properly.
+                            Cookie consent is required for certain types of cookies. Essential
+                            cookies are always enabled as they are necessary for the website to
+                            function properly.
                         </p>
                     </div>
 
@@ -189,7 +193,10 @@ const ConsentManager = () => {
                         <div className="consent-option">
                             <div className="consent-info">
                                 <h3>Essential Cookies</h3>
-                                <p>Necessary for the website to function properly. These cannot be disabled.</p>
+                                <p>
+                                    Necessary for the website to function properly. These cannot be
+                                    disabled.
+                                </p>
                             </div>
                             <div className="consent-toggle">
                                 <input
@@ -212,10 +219,17 @@ const ConsentManager = () => {
                                     type="checkbox"
                                     id="functional-consent"
                                     checked={cookieConsent[COOKIE_CATEGORIES.FUNCTIONAL]}
-                                    onChange={(e) => handleConsentChange(COOKIE_CATEGORIES.FUNCTIONAL, e.target.checked)}
+                                    onChange={(e) =>
+                                        handleConsentChange(
+                                            COOKIE_CATEGORIES.FUNCTIONAL,
+                                            e.target.checked
+                                        )
+                                    }
                                 />
                                 <label htmlFor="functional-consent">
-                                    {cookieConsent[COOKIE_CATEGORIES.FUNCTIONAL] ? "Enabled" : "Disabled"}
+                                    {cookieConsent[COOKIE_CATEGORIES.FUNCTIONAL]
+                                        ? "Enabled"
+                                        : "Disabled"}
                                 </label>
                             </div>
                         </div>
@@ -230,10 +244,17 @@ const ConsentManager = () => {
                                     type="checkbox"
                                     id="analytics-consent"
                                     checked={cookieConsent[COOKIE_CATEGORIES.ANALYTICS]}
-                                    onChange={(e) => handleConsentChange(COOKIE_CATEGORIES.ANALYTICS, e.target.checked)}
+                                    onChange={(e) =>
+                                        handleConsentChange(
+                                            COOKIE_CATEGORIES.ANALYTICS,
+                                            e.target.checked
+                                        )
+                                    }
                                 />
                                 <label htmlFor="analytics-consent">
-                                    {cookieConsent[COOKIE_CATEGORIES.ANALYTICS] ? "Enabled" : "Disabled"}
+                                    {cookieConsent[COOKIE_CATEGORIES.ANALYTICS]
+                                        ? "Enabled"
+                                        : "Disabled"}
                                 </label>
                             </div>
                         </div>
@@ -241,17 +262,27 @@ const ConsentManager = () => {
                         <div className="consent-option">
                             <div className="consent-info">
                                 <h3>Marketing Cookies</h3>
-                                <p>Used to track visitors across websites for advertising purposes.</p>
+                                <p>
+                                    Used to track visitors across websites for advertising
+                                    purposes.
+                                </p>
                             </div>
                             <div className="consent-toggle">
                                 <input
                                     type="checkbox"
                                     id="marketing-consent"
                                     checked={cookieConsent[COOKIE_CATEGORIES.MARKETING]}
-                                    onChange={(e) => handleConsentChange(COOKIE_CATEGORIES.MARKETING, e.target.checked)}
+                                    onChange={(e) =>
+                                        handleConsentChange(
+                                            COOKIE_CATEGORIES.MARKETING,
+                                            e.target.checked
+                                        )
+                                    }
                                 />
                                 <label htmlFor="marketing-consent">
-                                    {cookieConsent[COOKIE_CATEGORIES.MARKETING] ? "Enabled" : "Disabled"}
+                                    {cookieConsent[COOKIE_CATEGORIES.MARKETING]
+                                        ? "Enabled"
+                                        : "Disabled"}
                                 </label>
                             </div>
                         </div>
@@ -260,9 +291,9 @@ const ConsentManager = () => {
                     <div className="consent-info-box">
                         <h4>Note about cookie consent</h4>
                         <p>
-                            When consent for a cookie category is revoked, all cookies in that category will be
-                            automatically deleted. New cookies in that category cannot be created until consent is
-                            given.
+                            When consent for a cookie category is revoked, all cookies in that
+                            category will be automatically deleted. New cookies in that category
+                            cannot be created until consent is given.
                         </p>
                     </div>
                 </div>
@@ -283,9 +314,12 @@ const Documentation = () => {
                 <div className="documentation">
                     <div className="doc-section">
                         <h3>Getting Started</h3>
-                        <p>React Cookie Manager is a comprehensive solution for managing cookies in React applications.
-                            It provides hooks and components to easily handle cookie operations while respecting user
-                            consent and privacy regulations.</p>
+                        <p>
+                            React Cookie Manager is a comprehensive solution for managing cookies
+                            in React applications. It provides hooks and components to easily
+                            handle cookie operations while respecting user consent and privacy
+                            regulations.
+                        </p>
 
                         <h4>Installation</h4>
                         <div className="code-block">
@@ -294,8 +328,8 @@ const Documentation = () => {
 
                         <h4>Basic Usage</h4>
                         <div className="code-block">
-              <pre>
-                {`import { CookieProvider, useCookies } from 'react-cookie-manager';
+                            <pre>
+                                {`import { CookieProvider, useCookies } from 'react-cookie-manager';
 
 // Wrap your app with the provider
 const App = () => (
@@ -319,7 +353,7 @@ const YourComponent = () => {
   
   return <div>Your component content</div>;
 };`}
-              </pre>
+                            </pre>
                         </div>
                     </div>
 
@@ -330,17 +364,19 @@ const YourComponent = () => {
                                 <strong>Simple API</strong>: Easy-to-use hooks for managing cookies
                             </li>
                             <li>
-                                <strong>Consent Management</strong>: Built-in support for cookie consent categories
+                                <strong>Consent Management</strong>: Built-in support for cookie
+                                consent categories
                             </li>
                             <li>
                                 <strong>Encryption</strong>: Automatic encryption of cookie values
                             </li>
                             <li>
-                                <strong>Fallback Storage</strong>: Uses localStorage as fallback when cookies are
-                                disabled
+                                <strong>Fallback Storage</strong>: Uses localStorage as fallback
+                                when cookies are disabled
                             </li>
                             <li>
-                                <strong>Batch Operations</strong>: Efficiently handle multiple cookie operations
+                                <strong>Batch Operations</strong>: Efficiently handle multiple
+                                cookie operations
                             </li>
                         </ul>
                     </div>
@@ -348,14 +384,25 @@ const YourComponent = () => {
                     <div className="doc-section">
                         <h3>API Reference</h3>
                         <h4>Hooks</h4>
-                        <p><code>useCookies()</code> - Main hook providing all cookie management functions</p>
-                        <p><code>useCookie(name)</code> - Simplified hook for managing a single cookie</p>
+                        <p>
+                            <code>useCookies()</code> - Main hook providing all cookie management
+                            functions
+                        </p>
+                        <p>
+                            <code>useCookie(name)</code> - Simplified hook for managing a single
+                            cookie
+                        </p>
 
                         <h4>Components</h4>
-                        <p><code>CookieProvider</code> - Provider component that enables cookie functionality</p>
+                        <p>
+                            <code>CookieProvider</code> - Provider component that enables cookie
+                            functionality
+                        </p>
 
                         <h4>Constants</h4>
-                        <p><code>COOKIE_CATEGORIES</code> - Enum of available cookie categories</p>
+                        <p>
+                            <code>COOKIE_CATEGORIES</code> - Enum of available cookie categories
+                        </p>
                     </div>
                 </div>
             </div>
@@ -374,7 +421,11 @@ const CookieForm = () => {
     const [sameSite, setSameSite] = useState("strict");
     const [category, setCategory] = useState(COOKIE_CATEGORIES.ESSENTIAL);
     const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
-    const [notification, setNotification] = useState({show: false, type: "", message: ""});
+    const [notification, setNotification] = useState({
+        show: false,
+        type: "",
+        message: ""
+    });
 
     const {setCookie, cookieConsent} = useCookies();
 
@@ -382,7 +433,7 @@ const CookieForm = () => {
         e.preventDefault();
 
         const options = {
-            maxAge: maxAge ? parseInt(maxAge) : undefined,
+            maxAge: maxAge ? parseInt(maxAge, 10) : undefined,
             domain: domain || undefined,
             path,
             secure,
@@ -485,16 +536,23 @@ const CookieForm = () => {
                         className="form-control"
                     >
                         <option value={COOKIE_CATEGORIES.ESSENTIAL}>Essential</option>
-                        <option
-                            value={COOKIE_CATEGORIES.FUNCTIONAL}>Functional {!cookieConsent[COOKIE_CATEGORIES.FUNCTIONAL] && "(Requires Consent)"}</option>
-                        <option
-                            value={COOKIE_CATEGORIES.ANALYTICS}>Analytics {!cookieConsent[COOKIE_CATEGORIES.ANALYTICS] && "(Requires Consent)"}</option>
-                        <option
-                            value={COOKIE_CATEGORIES.MARKETING}>Marketing {!cookieConsent[COOKIE_CATEGORIES.MARKETING] && "(Requires Consent)"}</option>
+                        <option value={COOKIE_CATEGORIES.FUNCTIONAL}>
+                            Functional{" "}
+                            {!cookieConsent[COOKIE_CATEGORIES.FUNCTIONAL] && "(Requires Consent)"}
+                        </option>
+                        <option value={COOKIE_CATEGORIES.ANALYTICS}>
+                            Analytics{" "}
+                            {!cookieConsent[COOKIE_CATEGORIES.ANALYTICS] && "(Requires Consent)"}
+                        </option>
+                        <option value={COOKIE_CATEGORIES.MARKETING}>
+                            Marketing{" "}
+                            {!cookieConsent[COOKIE_CATEGORIES.MARKETING] && "(Requires Consent)"}
+                        </option>
                     </select>
                     {category !== COOKIE_CATEGORIES.ESSENTIAL && !cookieConsent[category] && (
                         <small className="consent-warning">
-                            Consent for this category is not enabled. Go to Consent Settings to enable.
+                            Consent for this category is not enabled. Go to Consent Settings to
+                            enable.
                         </small>
                     )}
                 </div>
@@ -557,7 +615,9 @@ const CookieForm = () => {
                                         onChange={(e) => setSecure(e.target.checked)}
                                         className="form-check-input"
                                     />
-                                    <label htmlFor="secure" className="form-check-label">Secure</label>
+                                    <label htmlFor="secure" className="form-check-label">
+                                        Secure
+                                    </label>
                                     <small>HTTPS only</small>
                                 </div>
 
@@ -569,7 +629,9 @@ const CookieForm = () => {
                                         onChange={(e) => setHttpOnly(e.target.checked)}
                                         className="form-check-input"
                                     />
-                                    <label htmlFor="httpOnly" className="form-check-label">HTTP Only</label>
+                                    <label htmlFor="httpOnly" className="form-check-label">
+                                        HTTP Only
+                                    </label>
                                     <small>Not accessible via JavaScript</small>
                                 </div>
                             </div>
@@ -591,7 +653,9 @@ const CookieForm = () => {
                     )}
                 </div>
 
-                <button type="submit" className="btn btn-primary">Create Cookie</button>
+                <button type="submit" className="btn btn-primary">
+                    Create Cookie
+                </button>
             </form>
         </section>
     );
@@ -610,8 +674,10 @@ const CookieList = () => {
     useEffect(() => {
         if (searchTerm) {
             const filtered = Object.entries(cookies).reduce((acc, [name, value]) => {
-                if (name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                    String(value).toLowerCase().includes(searchTerm.toLowerCase())) {
+                if (
+                    name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                    String(value).toLowerCase().includes(searchTerm.toLowerCase())
+                ) {
                     acc[name] = value;
                 }
                 return acc;
@@ -825,12 +891,18 @@ const Footer = () => {
             <div className="footer-content">
                 <p>&copy; 2025 React Cookie Manager. All rights reserved.</p>
                 <div className="footer-links">
-                    <a href="https://github.com/yourusername/react-cookie-manager" target="_blank"
-                       rel="noopener noreferrer">
+                    <a
+                        href="https://github.com/yourusername/react-cookie-manager"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                    >
                         GitHub
                     </a>
-                    <a href="https://www.npmjs.com/package/react-cookie-manager" target="_blank"
-                       rel="noopener noreferrer">
+                    <a
+                        href="https://www.npmjs.com/package/react-cookie-manager"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                    >
                         NPM
                     </a>
                 </div>
