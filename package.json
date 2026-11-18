@@ -14,7 +14,7 @@
     "cookie-store-api",
     "standard-schema"
   ],
-  "license": "UNLICENSED",
+  "license": "MIT",
   "author": "blackbyte7",
   "homepage": "https://github.com/blackbyte7/react-cookie-manager#readme",
   "repository": {
@@ -27,7 +27,8 @@
   "type": "module",
   "sideEffects": false,
   "files": [
-    "dist"
+    "dist",
+    "LICENSE"
   ],
   "types": "./dist/index.d.ts",
   "module": "./dist/index.js",

@@ -251,5 +251,4 @@ with Vite to `dist-demo/`.
 
 ## License
 
-Copyright (c) 2025-2026 Alexander Schneider. All rights reserved. This software is closed-source and not
-available for distribution or modification without express written permission.
+[MIT](LICENSE) © 2025-2026 Alexander Schneider

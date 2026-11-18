@@ -25,6 +25,7 @@ A full rewrite. See the README for the migration table.
 - Migrated from Create React App to Vite 8, Vitest 5, TypeScript 6, ESLint 10 and tsdown. The package
   is ESM-only and published from `dist/` with generated types.
 - Renamed to `@blackbyte7/react-cookie-manager` (the unscoped name is taken on npm).
+- Licensed under MIT (previously closed-source).
 - Encryption is opt-in. It used to be on by default, which made cookies unreadable for servers.
 - Default `path=/` and `SameSite=Lax`. `Secure` is on by default over HTTPS.
 
