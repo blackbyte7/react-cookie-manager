@@ -1,0 +1,6 @@
+dist
+dist-demo
+coverage
+package-lock.json
+repomix-output.txt
+.idea

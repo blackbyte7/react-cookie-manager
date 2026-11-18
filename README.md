@@ -1,304 +1,255 @@
 # React Cookie Manager
 
-`react-cookie-manager` is an easy-to-use React hook library for managing cookies in your web applications. It provides a
-simple API for setting, getting, updating, and deleting cookies, along with advanced features like encryption, consent
-management, fallback storage, and batch operations. It's designed to be robust, efficient, and compliant with privacy
-regulations.
+Cookie management for React that enforces consent and checks every write. A write that the browser
+would silently drop returns a reason instead of pretending it worked. Cookies set by your server or
+another tab show up live, and you can see what your cookies cost on every request.
 
-## Features
+```bash
+npm install @blackbyte7/react-cookie-manager
+```
 
-* **Simple API:**  Intuitive hooks (`useCookies` and `useCookie`) for managing cookies with minimal code.
-* **Encryption:**  Automatically encrypts cookie values using CryptoJS (AES) for enhanced security. A unique key is
-  generated and stored in `localStorage` for persistence.
-* **Consent Management:** Built-in support for cookie consent categories (Essential, Functional, Analytics, Marketing),
-  allowing you to comply with GDPR and other privacy regulations. Cookies are only set if consent has been given for
-  their category.
-* **Fallback Storage:**  Uses `localStorage` as a fallback when cookies are disabled or unavailable in the browser,
-  ensuring data persistence. If `localStorage` is full or unavailable, it falls back to in-memory storage.
-* **Batch Operations:**  Efficiently handle multiple cookie operations (setting, deleting) in a single batch, minimizing
-  DOM updates and improving performance.
-* **Cookie Options:**  Supports standard cookie options like `maxAge`, `expires`, `path`, `domain`, `secure`,
-  `httpOnly`, and `sameSite`.
-* **Comprehensive API:**  Provides a wide range of functions for advanced cookie management, including:
-    * `getCookie(name)`: Get a cookie by name.
-    * `setCookie(name, value, options)`: Set a cookie.
-    * `deleteCookie(name, options)`: Delete a cookie.
-    * `getAllCookies()`: Get all cookies.
-    * `clearAllCookies()`: Clear all cookies.
-    * `hasCookie(name)`: Check if a cookie exists.
-    * `updateCookie(name, value, options)`: Update a cookie.
-    * `filterCookies(predicate)`: Filter cookies based on a predicate function.
-    * `serializeCookies()`: Serialize all cookies to a JSON string.
-    * `deserializeCookies(serializedCookies)`: Deserialize cookies from a JSON string.
-    * `cookieNames`: Get an array of all cookie names.
-    * `cookieValues`: Get an array of all cookie values.
-    * `cookieEntries`: Get an array of all cookie entries (name-value pairs).
-    * `cookieCount`: Get the total number of cookies.
-    * `hasCookieValue(value)`: Check if a specific cookie value exists.
-    * `getCookiesByPattern(pattern)`: Get cookies matching a regular expression pattern.
-    * `setMultipleCookies(cookieMap, options)`: Set multiple cookies at once.
-    * `deleteMultipleCookies(names, options)`: Delete multiple cookies at once.
-    * `setConsentForCategory(category, consent)`: Set consent for a cookie category.
-    * `cookieConsent`: Get the current cookie consent status.
-    * `getCookieSize(name)`: Get the size of a cookie in bytes.
-    * `getTotalCookieSize()`: Get the total size of all cookies in bytes.
-    * `getCookieSizeStatus()`: Get the status of cookie storage usage (percentage used, total bytes, and whether it's at
-      risk of exceeding the limit).
-    * `startBatch()`: Start a batch operation for setting/deleting multiple cookies.
-    * `endBatch()`: End the batch operation and apply the changes.
-    * `generateCSRFToken()`: Generate a CSRF token and store it in a cookie.
-* **Storage Mechanism Detection:**  Automatically detects the available storage mechanism (`cookies`, `localStorage`, or
-  `memory`) and uses the best available option.
-* **Detailed Logging:** Provides informative warning and error messages to the console to help with debugging.
-* **Comprehensive Testing:**  Includes a thorough test suite using `@testing-library/react` to ensure reliability.
-* **TypeScript Support:**  Written with TypeScript, providing type safety and improved developer experience.
-* **Demo application:** Includes a demo application that allows users to easily manage cookies, view cookie statistics,
-  handle cookie consent, and view documentation.
+Requires React 18.3 or 19. No runtime dependencies, ESM only, tree-shakeable, fully typed.
 
-## Technologies Used
+## Why another cookie library?
 
-* **React:**  JavaScript library for building user interfaces.
-* **React Hooks:**  `useState`, `useEffect`, `useCallback`, `useMemo`, `useContext`, `createContext`.
-* **CryptoJS:**  JavaScript library for encryption (AES).
-* **@testing-library/react:**  Testing library for React components.
-* **@testing-library/jest-dom:** Custom Jest matchers for asserting on DOM nodes.
-* **Jest:**  JavaScript testing framework.
-* **web-vitals:** Library for measuring web vitals.
-* **Create React App:** Used for project setup.
+Most cookie hooks wrap `document.cookie` and stop there. This one covers the parts that go wrong in
+production:
 
-## Usage
+| Problem                                                                                                                                                              | What this library does                                                                                                                                                                                       |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Browsers **silently drop** invalid cookies: HttpOnly from JS, `SameSite=None` without `Secure`, broken `__Host-` rules, more than 4 KB, a domain the page can't set. | Each write is validated before it happens and **read back afterwards**. You get `{ ok: false, reason: 'prefix-violation', message }` instead of silence.                                                     |
+| Consent banners that don't actually stop anything.                                                                                                                   | **Consent is enforced where cookies are written.** Writes in a category without consent are refused, and revoking consent deletes that category's cookies, including `_ga`, `_fbp` and other vendor cookies. |
+| Global Privacy Control is ignored.                                                                                                                                   | **GPC is honored** (California's CCPA regulations treat it as a valid opt-out), and marketing stays locked.                                                                                                  |
+| No record of what the user agreed to.                                                                                                                                | A **consent record** with policy version, timestamp, expiry and source, stored in a first-party cookie your server can read. It asks again when the policy version changes.                                  |
+| `431 Request Header Fields Too Large` in production.                                                                                                                 | A **request-header budget**: bytes sent per request, largest cookies, and cookies near the per-cookie limit.                                                                                                 |
+| The UI misses cookies set by the server or another tab.                                                                                                              | **Live sync** through the Cookie Store API, BroadcastChannel and a check on focus.                                                                                                                           |
+| `JSON.parse(cookie)` crashes on bad data.                                                                                                                            | **Typed cookies** validated by any [Standard Schema](https://standardschema.dev) library (Zod, Valibot, ArkType), with a safe fallback.                                                                      |
+| "Encrypted cookies" whose key sits in `localStorage`.                                                                                                                | **AES-GCM with a non-extractable key** in IndexedDB, opt-in per cookie, with an [honest threat model](#encrypted-cookies).                                                                                   |
 
-### Basic Usage
+## Quick start
 
-```javascript
-import React from 'react';
-import {CookieProvider, useCookies} from 'react-cookie-manager';
+```tsx
+import { CookieProvider, useCookie, useConsent } from '@blackbyte7/react-cookie-manager';
 
-// Wrap your app with the CookieProvider
-const App = () => (
-    <CookieProvider>
-        <YourComponent/>
+export function App() {
+  return (
+    <CookieProvider consent={{ version: '2026-11' }}>
+      <LanguagePicker />
+      <ConsentBanner />
     </CookieProvider>
+  );
+}
+
+function LanguagePicker() {
+  const [lang, setLang] = useCookie('lang', {
+    category: 'functional',
+    maxAge: 60 * 60 * 24 * 365,
+    defaultValue: 'en',
+  });
+  return (
+    <select
+      value={lang}
+      onChange={(e) => {
+        const result = setLang(e.target.value);
+        if (!result.ok) console.info(result.reason); // 'no-consent' until functional is allowed
+      }}
+    >
+      <option value="en">English</option>
+      <option value="de">Deutsch</option>
+    </select>
+  );
+}
+
+function ConsentBanner() {
+  const { status, acceptAll, rejectAll } = useConsent();
+  if (status === 'decided') return null;
+  return (
+    <div role="region" aria-label="Cookie consent">
+      <p>We use functional cookies to remember your language.</p>
+      <button onClick={() => rejectAll()}>Reject all</button>
+      <button onClick={() => acceptAll()}>Accept all</button>
+    </div>
+  );
+}
+```
+
+## Every write returns a result
+
+```ts
+const result = set('session_hint', 'abc', { sameSite: 'None', secure: false });
+// { ok: false, reason: 'samesite-none-requires-secure', message: 'SameSite=None cookies must also be Secure.' }
+```
+
+| Reason                                                         | Meaning                                                                                    |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `invalid-name`                                                 | Not an RFC 6265 token (this also blocks attribute injection such as `"a=1; Domain=evil"`). |
+| `invalid-value` / `invalid-attribute`                          | Bad value, path, domain, expiry or SameSite.                                               |
+| `httponly-from-js`                                             | HttpOnly cookies can only come from a server.                                              |
+| `prefix-violation`                                             | `__Host-` / `__Secure-` rules not met.                                                     |
+| `samesite-none-requires-secure`, `partitioned-requires-secure` | Browser requirements.                                                                      |
+| `secure-requires-https`                                        | Secure cookie from an insecure page.                                                       |
+| `too-large`                                                    | Over 4096 bytes once encoded.                                                              |
+| `no-consent`                                                   | Category not consented, or blocked by GPC.                                                 |
+| `rejected-by-browser`                                          | Passed validation, but the read-back shows the browser didn't store it.                    |
+| `storage-error`, `encryption-unavailable`                      | Storage threw, or Web Crypto is unavailable or not enabled.                                |
+
+You can check input up front, for example in a form, with `validate(name, value, options)`. It returns
+the same errors plus warnings (lifetimes over 400 days, a broad `domain`, a path that excludes the
+current page).
+
+## Consent
+
+```tsx
+<CookieProvider
+  consent={{
+    version: '2026-11', // bump to ask everyone again
+    maxAgeDays: 182, // ask again after about 6 months
+    gpc: 'lock', // 'lock' | 'default' | 'ignore'
+    onChange: (next) => gtag('consent', 'update', toGoogleConsentMode(next)),
+  }}
+>
+```
+
+- `useConsent()` returns `status` (`'pending' | 'decided'`), `categories`, `gpc`, `locked`,
+  `updatedAt`, `expiresAt`, `source`, plus `setConsent()`, `acceptAll()`, `rejectAll()` and
+  `resetConsent()`.
+- `<ConsentGate category="analytics" fallback={<Placeholder />}>` renders its children only with consent.
+- Cookies are categorized by what your app wrote, then by your own `categorize(name)`, then by the
+  built-in vendor patterns (`KNOWN_COOKIE_PATTERNS`: Google Analytics/Ads, Meta, Hotjar, Clarity,
+  Matomo, Segment, TikTok, LinkedIn...), then by `analytics_`/`marketing_`/... name prefixes. Unknown
+  cookies are `unclassified` and are never purged.
+- The record is stored in the `rcm_consent` cookie as compact JSON (`v`, `t`, `x`, `s`, `f`, `a`, `m`),
+  so your server can read it.
+
+## Typed cookies
+
+```tsx
+import { z } from 'zod';
+
+const Prefs = z.object({ density: z.enum(['comfortable', 'compact']), tips: z.boolean() });
+
+const [prefs, setPrefs] = useCookie('prefs', {
+  schema: Prefs, // any Standard Schema
+  defaultValue: { density: 'comfortable', tips: true },
+  category: 'functional',
+  onInvalid: (raw, issues) => report(issues),
+});
+
+setPrefs((prev) => ({ ...prev!, tips: false })); // validated before it's written
+```
+
+`useCookie` only re-renders when _its_ cookie changes. Use `parse`/`serialize` for custom formats.
+
+## Encrypted cookies
+
+```tsx
+<CookieProvider encryption>…</CookieProvider>;
+
+const [token, setToken, removeToken, { pending, error }] = useEncryptedCookie('vault');
+await setToken('secret'); // stored as rcm1.<base64url(iv | ciphertext | tag)>
+```
+
+- AES-GCM 256 through Web Crypto. A fresh IV for every write. The cookie name is bound as additional
+  authenticated data, so ciphertext can't be moved to another cookie, and tampered values fail to decrypt.
+- The key is a **non-extractable** `CryptoKey` kept in IndexedDB. Page scripts can use it, but no script
+  can read it out. You can bring your own key with `encryption={{ key }}`.
+- **Threat model:** this protects values from copied cookie jars, request logs, proxies and servers that
+  shouldn't see them. It **does not** protect against XSS, because injected code can call decrypt too.
+  Encrypted cookies are for client-only state. Your server can't read them.
+
+## Request-header budget
+
+```ts
+const { headerBytes, limit, percent, level, largest, nearLimit } = useCookieBudget();
+// level: 'ok' | 'warn' (75%+) | 'critical' (100%+), with limit 8192 by default (headerBudget prop)
+```
+
+## Server rendering
+
+```tsx
+// Render with the request's cookies.
+const manager = createCookieManager({ initialCookies: request.headers.get('cookie') ?? '' });
+const html = renderToString(
+  <CookieProvider manager={manager}>
+    <App />
+  </CookieProvider>,
 );
 
-// Use the hook in your components
-const YourComponent = () => {
-    const {setCookie, getCookie, deleteCookie} = useCookies();
-
-    // Set a cookie
-    const handleSetCookie = () => {
-        setCookie('myCookie', 'myValue', {maxAge: 3600}); // Expires in 1 hour
-    };
-
-    // Get a cookie
-    const handleGetCookie = () => {
-        const value = getCookie('myCookie');
-        console.log('Cookie value:', value); // Output: Cookie value: myValue (after setting)
-    };
-
-    // Delete a cookie
-    const handleDeleteCookie = () => {
-        deleteCookie('myCookie');
-    };
-
-    return (
-        <div>
-            <button onClick={handleSetCookie}>Set Cookie</button>
-            <button onClick={handleGetCookie}>Get Cookie</button>
-            <button onClick={handleDeleteCookie}>Delete Cookie</button>
-        </div>
-    );
-};
-
-export default App;
-
+// Build Set-Cookie headers with the same serializer (HttpOnly is allowed here).
+res.setHeader('Set-Cookie', serializeCookie('sid', id, { httpOnly: true, secure: true }));
 ```
 
-### Using `useCookie` Hook (Simplified Single Cookie Management)
+On the client, pass the same `initialCookies` to `<CookieProvider>` to hydrate without mismatches.
 
-```javascript
-import React from 'react';
-import {CookieProvider, useCookie} from 'react-cookie-manager';
+## API
 
-const App = () => (
-    <CookieProvider>
-        <MyComponent/>
-    </CookieProvider>
-);
+| Export                                                   | Description                                                                                                                                                                                                                                                                |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<CookieProvider {...options}>`                          | Creates a manager and starts live sync. Options: `consent`, `encryption`, `defaults`, `categorize`, `headerBudget`, `fallback` (`'localStorage' \| 'memory' \| false`), `sync`, `initialCookies`, `debug`, `onError`, `manager`.                                           |
+| `useCookie(name, options?)`                              | `[value, set, remove]` for one cookie.                                                                                                                                                                                                                                     |
+| `useEncryptedCookie(name, options?)`                     | `[value, setAsync, remove, { pending, error }]`.                                                                                                                                                                                                                           |
+| `useCookies()`                                           | `cookies`, `names`, `count`, `ready`, `storage` and all methods: `get`, `has`, `set`, `update`, `remove`, `setMany`, `removeMany`, `clear`, `batch`, `setEncrypted`, `validate`, `getInfo`, `getBudget`, `exportCookies`, `importCookies`, `generateCsrfToken`, `refresh`. |
+| `useConsent()`                                           | Consent state and actions.                                                                                                                                                                                                                                                 |
+| `useCookieList()`                                        | `CookieInfo[]`: category, bytes, expiry, path, flags, `managed`, `encrypted`, `vendor`.                                                                                                                                                                                    |
+| `useCookieBudget()`                                      | `BudgetReport`.                                                                                                                                                                                                                                                            |
+| `useCookieManager()`                                     | The stable manager instance.                                                                                                                                                                                                                                               |
+| `<ConsentGate category fallback?>`                       | Renders children only with consent.                                                                                                                                                                                                                                        |
+| `createCookieManager(options)`                           | The framework-agnostic core (vanilla JS, other frameworks, SSR, tests).                                                                                                                                                                                                    |
+| `validateCookie`, `serializeCookie`, `parseCookieHeader` | Pure helpers.                                                                                                                                                                                                                                                              |
+| `toGoogleConsentMode(consent)`                           | Google Consent Mode v2 mapping.                                                                                                                                                                                                                                            |
+| `categorizeCookie`, `KNOWN_COOKIE_PATTERNS`              | Vendor cookie classification.                                                                                                                                                                                                                                              |
 
-const MyComponent = () => {
-    const [myCookieValue, setMyCookie, removeMyCookie] = useCookie('mySingleCookie');
+`update()` keeps a cookie's path, domain, flags and **expiry**. `remove()` uses the attributes the cookie
+was written with. For cookies it didn't write, it tries every path and parent domain the page can
+reach. `batch(fn)` groups writes into one notification and is exception-safe.
 
-    return (
-        <div>
-            <p>Cookie Value: {myCookieValue || 'Not Set'}</p>
-            <button onClick={() => setMyCookie('newValue')}>Set Cookie</button>
-            <button onClick={removeMyCookie}>Remove Cookie</button>
-        </div>
-    );
-};
+## Storage fallback
 
-export default App;
+When cookies are disabled, the manager falls back to `localStorage` (with expiry), then to memory.
+`storage` tells you which one is in use. Consent and the API work the same either way.
 
+## Browser support
+
+All evergreen browsers. Cookie Store API sync works in Chromium, Safari 18.4+ and Firefox 140+. Older
+browsers sync through BroadcastChannel and a check on focus. Encryption needs a secure context (HTTPS
+or localhost).
+
+## Migrating from 1.x
+
+| 1.x                                                         | 2.x                                                                   |
+| ----------------------------------------------------------- | --------------------------------------------------------------------- |
+| `getCookie` / `setCookie` / `deleteCookie`                  | `get` / `set` / `remove` (they return a `WriteResult`, not a boolean) |
+| `startBatch()` … `endBatch()`                               | `batch(() => { … })`                                                  |
+| `setConsentForCategory(cat, bool)`                          | `setConsent({ [cat]: bool })`                                         |
+| `enableEncryption` (on by default)                          | Opt-in `encryption` prop plus `setEncrypted` / `useEncryptedCookie`   |
+| `getAllCookies()`, `cookieValues`, `cookieEntries`          | `cookies`, `Object.values(cookies)`, `Object.entries(cookies)`        |
+| `getCookieSizeStatus()` (against a non-existent 4 MB limit) | `getBudget()` / `useCookieBudget()` (request-header budget)           |
+| `serializeCookies` / `deserializeCookies`                   | `exportCookies` / `importCookies` (still accepts the 1.x JSON format) |
+| `generateCSRFToken()`                                       | `generateCsrfToken()` (uses a `__Host-` cookie on HTTPS)              |
+| `httpOnly: true`                                            | Rejected with `httponly-from-js`. Set HttpOnly cookies on the server. |
+
+Values encrypted with 1.x (CryptoJS) can't be decrypted by 2.x. They show up as plain cookies, so
+re-write them.
+
+## Development
+
+```bash
+npm install
+npm run dev          # demo app at http://localhost:5173 (Vite 8)
+npm test             # Vitest 5 in watch mode
+npm run verify       # typecheck + lint + format check + tests + library and demo build + package checks
 ```
 
-### Cookie Consent
+| Path        | Contents                                                                      |
+| ----------- | ----------------------------------------------------------------------------- |
+| `src/core`  | Framework-agnostic manager, validation, consent, crypto, storage backends     |
+| `src/react` | Provider, hooks, `<ConsentGate>`                                              |
+| `demo/`     | Vite + React 19 demo app (React Compiler enabled), imports the library source |
 
-```javascript
-import {CookieProvider, useCookies, COOKIE_CATEGORIES} from 'react-cookie-manager';
-
-const App = () => (
-    <CookieProvider>
-        <ConsentComponent/>
-    </CookieProvider>
-);
-
-const ConsentComponent = () => {
-    const {setCookie, getCookie, setConsentForCategory, cookieConsent} = useCookies();
-
-    const handleSetAnalyticsCookie = () => {
-        setCookie('analytics_cookie', 'someAnalyticsData', {
-            category: COOKIE_CATEGORIES.ANALYTICS,
-        });
-    };
-
-    const handleGetAnalyticsCookie = () => {
-        const value = getCookie('analytics_cookie');
-        console.log('Analytics cookie value:', value);
-    }
-
-    const handleGiveAnalyticsConsent = () => {
-        setConsentForCategory(COOKIE_CATEGORIES.ANALYTICS, true);
-    };
-
-    return (
-        <div>
-            <button onClick={handleGiveAnalyticsConsent}>Give Analytics Consent</button>
-            <button onClick={handleSetAnalyticsCookie} disabled={!cookieConsent.analytics}>
-                Set Analytics Cookie
-            </button>
-            <button onClick={handleGetAnalyticsCookie}>
-                Get Analytics Cookie
-            </button>
-
-            <p>Analytics Consent: {cookieConsent.analytics ? 'Given' : 'Not Given'}</p>
-        </div>
-    );
-};
-
-export default App;
-
-```
-
-### Batch Operations
-
-```javascript
-import {CookieProvider, useCookies} from 'react-cookie-manager';
-
-const App = () => (
-    <CookieProvider>
-        <BatchExample/>
-    </CookieProvider>
-);
-
-const BatchExample = () => {
-    const {startBatch, endBatch, setCookie, getCookie} = useCookies();
-
-    const handleBatchSet = () => {
-        startBatch();
-        setCookie('cookie1', 'value1');
-        setCookie('cookie2', 'value2');
-        setCookie('cookie3', 'value3');
-        endBatch();
-    };
-
-    const handleGetCookies = () => {
-        console.log("cookie1", getCookie('cookie1'));
-        console.log("cookie2", getCookie('cookie2'));
-        console.log("cookie3", getCookie('cookie3'));
-    }
-
-    return (
-        <div>
-            <button onClick={handleBatchSet}>Set Multiple Cookies (Batched)</button>
-            <button onClick={handleGetCookies}>Get Cookies</button>
-        </div>
-    );
-};
-export default App;
-```
-
-### Advanced Cookie Options
-
-```javascript
-// ... within a component using useCookies()
-const handleSetAdvancedCookie = () => {
-    setCookie('advancedCookie', 'someValue', {
-        maxAge: 60 * 60 * 24, // 1 day
-        path: '/',
-        domain: 'example.com',
-        secure: true,
-        httpOnly: true,
-        sameSite: 'strict',
-        category: COOKIE_CATEGORIES.FUNCTIONAL,
-    });
-};
-
-```
-
-### CookieProvider Props
-
-* `children` (React.ReactNode):  The child components that will have access to the cookie context.  (Required)
-* `cookies` (Object.<string, string>):  Initial cookies to populate the state. Useful for server-side rendering. (
-  Optional, defaults to `{}`)
-* `environment` ('browser' | 'server'):  Specifies the environment. Set to 'server' for server-side rendering. (
-  Optional, defaults to 'browser')
-* `useLocalStorageFallback` (boolean):  Enables/disables the `localStorage` fallback. (Optional, defaults to `true`)
-* `initTimeout` (number): Timeout in milliseconds for initialization before using fallback. (Optional, defaults to
-  `2000`)
-
-### `COOKIE_CATEGORIES`
-
-An object containing the predefined cookie categories:
-
-```javascript
-export const COOKIE_CATEGORIES = {
-    ESSENTIAL: 'essential',
-    FUNCTIONAL: 'functional',
-    ANALYTICS: 'analytics',
-    MARKETING: 'marketing'
-};
-```
-
-### Error Handling
-
-The hook provides detailed error and warning messages to the console to help with debugging. For example:
-
-* Warnings are logged if you try to set a cookie without a name or value, or if you try to set a cookie for a category
-  without consent.
-* Errors are logged if encryption or decryption fails, or if there are issues interacting with `localStorage`.
-* Information is logged about the initialization status and the chosen storage mechanism.
-
-The `setCookie`, `deleteCookie`, `updateCookie`, `setMultipleCookies`, `deleteMultipleCookies`, `deserializeCookies`,
-and `setConsentForCategory` methods all return a boolean indicating success or failure. This allows you to handle errors
-in your application logic.
-
-### Demo Application
-
-The provided `src/App.js` file implements a demo application that showcases the features of `react-cookie-manager`. It
-includes:
-
-* **Dashboard:** Displays the total number of cookies, storage used, and a progress bar indicating how close you are to
-  the browser's cookie storage limit.
-* **Cookie Form:**  Allows you to create new cookies with various options (name, value, category, maxAge, domain, path,
-  secure, httpOnly, sameSite). Includes an "Advanced Settings" toggle to show/hide the less common options. Displays
-  success/error notifications.
-* **Cookie List:**  Displays a list of all current cookies, with options to edit and delete each cookie. Includes a
-  search bar to filter cookies by name or value. Provides a "Clear All" button with a confirmation step.
-* **Consent Settings** Allows managing cookie consent.
-* **Documentation** Provides documentation on how to use the React Cookie Manager.
+The library is built with [tsdown](https://tsdown.dev) to `dist/` (ESM + `.d.ts`), and the demo is built
+with Vite to `dist-demo/`.
 
 ## License
 
-Copyright (c) 2025 - Alexander Schneider. All rights reserved. This software is closed-source and not available for
-distribution or modification without express written permission.
+Copyright (c) 2025-2026 Alexander Schneider. All rights reserved. This software is closed-source and not
+available for distribution or modification without express written permission.

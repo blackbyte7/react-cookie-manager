@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Interactive demo of react-cookie-manager: consent-aware, verified cookie writes with live sync, budgets, typed and encrypted cookies."
+    />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f7f9" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0d1117" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>React Cookie Manager</title>
+    <script>
+      // Apply the saved theme before first paint (no light flash). Mirrors the functional_theme cookie.
+      (function () {
+        var match = document.cookie.match(/(?:^|;\s*)functional_theme=(light|dark)/);
+        if (match) document.documentElement.dataset.theme = match[1];
+      })();
+    </script>
+  </head>
+  <body>
+    <noscript>This demo needs JavaScript.</noscript>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
