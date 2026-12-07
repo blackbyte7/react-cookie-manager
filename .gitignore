@@ -32,4 +32,5 @@ repomix-output.txt
 
 # internal / local only
 docs/AUDIT.md
+CHANGELOG.md
 .claude/
