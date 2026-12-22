@@ -14,17 +14,24 @@ export interface CookieProviderProps extends CookieManagerOptions {
 
 /**
  * Provides a cookie manager to the tree. Options are read once on mount. Callbacks (`onError`,
- * `consent.onChange`) always use the latest prop, so inline functions are fine.
+ * `consent.onChange`, `consent.onViolation`) always use the latest prop, so inline functions are fine.
  */
 export function CookieProvider({ children, manager: external, ...options }: CookieProviderProps) {
-  const [manager] = useState(() => external ?? createCookieManager(options));
+  const [own, setOwn] = useState(() => (external ? undefined : createCookieManager(options)));
+  let manager = external ?? own;
+  if (!manager) {
+    // The `manager` prop was taken away after mount.
+    manager = createCookieManager(options);
+    setOwn(manager);
+  }
 
   const { onError } = options;
   const onConsentChange = options.consent?.onChange;
+  const onViolation = options.consent?.onViolation;
   useEffect(() => {
     if (external) return;
-    manager.setHandlers({ onError, onConsentChange });
-  }, [manager, external, onError, onConsentChange]);
+    manager.setHandlers({ onError, onConsentChange, onViolation });
+  }, [manager, external, onError, onConsentChange, onViolation]);
 
   useEffect(() => manager.connect(), [manager]);
 

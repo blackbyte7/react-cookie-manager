@@ -1,30 +1,35 @@
-import type { ConsentState } from '@blackbyte7/react-cookie-manager';
+import type { ConsentState, ConsentViolation } from '@blackbyte7/react-cookie-manager';
 import { useSyncExternalStore } from 'react';
 
-export interface ConsentEvent {
-  at: number;
-  source: string | null;
-  categories: ConsentState['categories'];
-}
+type Logged<T> = T & { id: number; at: number };
 
-let events: readonly ConsentEvent[] = [];
-const listeners = new Set<() => void>();
-
-/** Wired to `consent.onChange` in App, so the Consent page can show what a CMP bridge would receive. */
-export function logConsent(state: ConsentState) {
-  events = [
-    { at: Date.now(), source: state.source, categories: state.categories },
-    ...events,
-  ].slice(0, 6);
-  for (const l of listeners) l();
-}
-
-export function useConsentLog() {
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
+/** The last few events of one kind, readable from React. */
+function createLog<T extends object>(limit = 6) {
+  let nextId = 0;
+  let events: readonly Logged<T>[] = [];
+  const listeners = new Set<() => void>();
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+  return {
+    add: (event: T) => {
+      events = [{ ...event, id: nextId++, at: Date.now() }, ...events].slice(0, limit);
+      for (const l of listeners) l();
     },
-    () => events,
-  );
+    useEvents: () => useSyncExternalStore(subscribe, () => events),
+  };
 }
+
+const consentLog = createLog<Pick<ConsentState, 'source' | 'categories'>>();
+const violationLog = createLog<ConsentViolation>();
+
+/** Wired to `consent.onChange` in App, so the Consent page can show what a backend would receive. */
+export const logConsent = ({ source, categories }: ConsentState) => {
+  consentLog.add({ source, categories });
+};
+/** Wired to `consent.onViolation`. */
+export const logViolation = violationLog.add;
+
+export const useConsentLog = consentLog.useEvents;
+export const useViolationLog = violationLog.useEvents;

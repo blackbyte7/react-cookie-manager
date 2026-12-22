@@ -10,7 +10,7 @@ import { href } from '../lib/router';
 export function ConsentBanner() {
   const consent = useConsent();
   const titleId = useId();
-  if (consent.status !== 'pending') return null;
+  if (!consent.hydrated || consent.status !== 'pending') return null;
 
   return (
     <aside className="banner" role="region" aria-labelledby={titleId}>

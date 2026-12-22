@@ -13,6 +13,7 @@ export function useTheme() {
     maxAge: 365 * 24 * 60 * 60,
     parse: (raw) => (raw === 'light' || raw === 'dark' ? raw : 'system'),
   });
+  // Only set while the choice can't be saved. Otherwise the cookie decides, also from other tabs.
   const [session, setSession] = useState<Theme | undefined>();
   const theme: Theme = session ?? saved ?? 'system';
 
@@ -22,12 +23,9 @@ export function useTheme() {
   }, [theme]);
 
   const setTheme = (next: Theme): { persisted: boolean } => {
-    setSession(next);
-    if (next === 'system') {
-      forget();
-      return { persisted: true };
-    }
-    return { persisted: save(next).ok };
+    const persisted = next === 'system' ? forget().ok : save(next).ok;
+    setSession(persisted ? undefined : next);
+    return { persisted };
   };
 
   return { theme, setTheme };

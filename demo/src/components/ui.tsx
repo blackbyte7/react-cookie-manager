@@ -1,5 +1,6 @@
 import type { CookieCategory } from '@blackbyte7/react-cookie-manager';
 import { CATEGORY_LABEL } from '../lib/categories';
+import { useToast } from '../lib/toast';
 import { Check, Copy } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useState } from 'react';
 
@@ -150,6 +151,7 @@ export function Stat({
   );
 }
 
+/** Native radio buttons, so arrow keys and the single tab stop work as people expect. */
 export function Segmented<T extends string>({
   value,
   options,
@@ -161,28 +163,30 @@ export function Segmented<T extends string>({
   onChange: (value: T) => void;
   label: string;
 }) {
+  const name = useId();
   return (
     <div className="segmented" role="radiogroup" aria-label={label}>
       {options.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          role="radio"
-          aria-checked={value === o.value}
-          title={o.title}
-          aria-label={o.title}
-          onClick={() => {
-            onChange(o.value);
-          }}
-        >
+        <label key={o.value} title={o.title}>
+          <input
+            type="radio"
+            className="sr-only"
+            name={name}
+            checked={value === o.value}
+            aria-label={o.title}
+            onChange={() => {
+              onChange(o.value);
+            }}
+          />
           {o.label}
-        </button>
+        </label>
       ))}
     </div>
   );
 }
 
 export function CodeBlock({ code, label }: { code: string; label?: string }) {
+  const notify = useToast();
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -201,9 +205,14 @@ export function CodeBlock({ code, label }: { code: string; label?: string }) {
         className="icon-btn code-copy"
         aria-label={copied ? 'Copied' : 'Copy code'}
         onClick={() => {
-          void navigator.clipboard.writeText(code).then(() => {
-            setCopied(true);
-          });
+          navigator.clipboard.writeText(code).then(
+            () => {
+              setCopied(true);
+            },
+            () => {
+              notify('error', 'Could not copy', 'The browser blocked clipboard access.');
+            },
+          );
         }}
       >
         {copied ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}

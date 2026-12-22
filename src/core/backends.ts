@@ -1,8 +1,10 @@
 import {
+  type CookieJar,
+  createCookieMap,
   encodeValue,
   parseAllOccurrences,
   parseCookieHeader,
-  pathMatches,
+  parseCookieJar,
   serializeCookie,
 } from './cookie';
 import type { SerializeOptions, StorageMechanism } from './types';
@@ -10,39 +12,64 @@ import type { SerializeOptions, StorageMechanism } from './types';
 export interface RemoveAttributes {
   path?: string | undefined;
   domain?: string | undefined;
+  secure?: boolean | undefined;
+  /** Partitioned cookies are a separate jar: only a Partitioned delete reaches them. */
+  partitioned?: boolean | undefined;
 }
 
 /** A place where cookie name/value pairs live. Values are stored decoded. */
 export interface Backend {
   readonly kind: StorageMechanism;
   readAll(): Record<string, string>;
-  /** Returns `false` if the write didn't stick (the browser rejected it). */
-  write(name: string, value: string, attrs: SerializeOptions): boolean;
+  /** Like `readAll`, plus sizes measured from what is really sent. Derived from `readAll` if missing. */
+  readJar?(): CookieJar;
+  /**
+   * `true` if the value was stored, `false` if it was rejected, `'unreadable'` if it was accepted
+   * for a path this page can't read, so it can't be confirmed.
+   */
+  write(name: string, value: string, attrs: SerializeOptions): boolean | 'unreadable';
   remove(name: string, attrs: RemoveAttributes): void;
 }
 
 const hasDocument = () => typeof document !== 'undefined';
 
+const randomProbeName = () => `rcm_probe_${Math.random().toString(36).slice(2, 8)}`;
+
+/**
+ * Can this page read cookies scoped to `path`? `location.pathname` can't answer that: Chromium
+ * matches `document.cookie` against the URL the document was loaded from, so after `pushState` the
+ * two differ. A short-lived probe cookie gives the browser's real answer.
+ */
+function canReadPath(path: string, secure: boolean | undefined): boolean {
+  const probe = randomProbeName();
+  document.cookie = serializeCookie(probe, '1', { path, secure, maxAge: 10 });
+  const readable = parseAllOccurrences(document.cookie, probe).length > 0;
+  document.cookie = serializeCookie(probe, '', { path, secure, expires: 0 });
+  return readable;
+}
+
 export function createDocumentBackend(): Backend {
   return {
     kind: 'cookies',
     readAll: () => parseCookieHeader(document.cookie),
+    readJar: () => parseCookieJar(document.cookie),
     write(name, value, attrs) {
       document.cookie = serializeCookie(name, value, attrs);
-      // A cookie scoped to another path isn't visible from this page, so it can't be verified here.
-      if (!pathMatches(attrs.path ?? '/', location.pathname)) return true;
       // Read back: the browser can reject a cookie silently (size, Secure, domain, prefix rules...).
-      const expected = encodeValue(value);
-      return parseAllOccurrences(document.cookie, name).includes(expected);
+      if (parseAllOccurrences(document.cookie, name).includes(encodeValue(value))) return true;
+      const path = attrs.path ?? '/';
+      return path !== '/' && !canReadPath(path, attrs.secure) ? 'unreadable' : false;
     },
-    remove(name, { path, domain }) {
+    remove(name, { path, domain, secure, partitioned }) {
       // Prefix rules apply to deletions too, so __Host-/__Secure- deletes must carry Secure.
       const prefixed = /^__(host|secure)-/i.test(name);
       document.cookie = serializeCookie(name, '', {
         path: prefixed && /^__host-/i.test(name) ? '/' : (path ?? '/'),
         domain: /^__host-/i.test(name) ? undefined : domain,
         expires: 0,
-        secure: prefixed || location.protocol === 'https:',
+        secure:
+          prefixed || partitioned === true || secure === true || location.protocol === 'https:',
+        partitioned,
       });
     },
   };
@@ -72,7 +99,7 @@ export function createLocalStorageBackend(storage: Storage): Backend {
   return {
     kind: 'localStorage',
     readAll() {
-      const out: Record<string, string> = {};
+      const out = createCookieMap();
       const now = Date.now();
       for (let i = storage.length - 1; i >= 0; i--) {
         const key = storage.key(i);
@@ -126,7 +153,7 @@ export function createMemoryBackend(initial: Record<string, string> = {}): Backe
     kind: 'memory',
     readAll() {
       const now = Date.now();
-      const out: Record<string, string> = {};
+      const out = createCookieMap();
       for (const [k, { v, x }] of jar) {
         if (x !== null && x <= now) jar.delete(k);
         else out[k] = v;
@@ -155,7 +182,7 @@ export function cookiesWork(): boolean {
   if (!hasDocument()) return false;
   if (typeof navigator !== 'undefined' && !navigator.cookieEnabled) return false;
   try {
-    const probe = `rcm_probe_${Math.random().toString(36).slice(2, 8)}`;
+    const probe = randomProbeName();
     document.cookie = `${probe}=1; Path=/; SameSite=Strict`;
     const ok = document.cookie.includes(`${probe}=1`);
     document.cookie = `${probe}=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT`;

@@ -9,9 +9,10 @@ import {
   ShieldCheck,
   Sun,
 } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import { ConsentBanner } from './components/ConsentBanner';
 import { Segmented } from './components/ui';
-import { logConsent } from './lib/consentLog';
+import { logConsent, logViolation } from './lib/consentLog';
 import { CONSENT_VERSION, REPO_URL } from './lib/constants';
 import { href, type Route, useRoute } from './lib/router';
 import { type Theme, useTheme } from './lib/theme';
@@ -33,7 +34,7 @@ export function App() {
   return (
     <CookieProvider
       encryption
-      consent={{ version: CONSENT_VERSION, onChange: logConsent }}
+      consent={{ version: CONSENT_VERSION, onChange: logConsent, onViolation: logViolation }}
       onError={(error) => {
         console.warn(error);
       }}
@@ -47,9 +48,28 @@ export function App() {
 
 function Shell() {
   const route = useRoute();
+  const main = useRef<HTMLElement>(null);
+  const shownRoute = useRef(route);
+
+  // A hash change isn't a page load, so do what the browser would: new title, top of page, focus.
+  useEffect(() => {
+    document.title = `${NAV.find((n) => n.route === route)?.label ?? 'Demo'} · React Cookie Manager`;
+    if (shownRoute.current === route) return;
+    shownRoute.current = route;
+    window.scrollTo(0, 0);
+    main.current?.focus({ preventScroll: true });
+  }, [route]);
+
   return (
     <>
-      <a className="skip-link" href="#main">
+      <a
+        className="skip-link"
+        href={href(route)}
+        onClick={(e) => {
+          e.preventDefault(); // "#main" would be read as a route
+          main.current?.focus();
+        }}
+      >
         Skip to content
       </a>
       <header className="topbar">
@@ -70,7 +90,7 @@ function Shell() {
           <ThemeSwitch />
         </div>
       </header>
-      <main id="main" className="page" tabIndex={-1}>
+      <main ref={main} className="page" tabIndex={-1}>
         {route === 'inspector' && <InspectorPage />}
         {route === 'playground' && <PlaygroundPage />}
         {route === 'consent' && <ConsentPage />}

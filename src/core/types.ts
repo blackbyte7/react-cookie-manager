@@ -53,9 +53,19 @@ export type WriteFailureReason =
   | 'no-consent'
   | 'rejected-by-browser'
   | 'storage-error'
-  | 'encryption-unavailable';
+  | 'encryption-unavailable'
+  | 'superseded';
 
-export type WriteResult = { ok: true } | { ok: false; reason: WriteFailureReason; message: string };
+export type WriteResult =
+  | {
+      ok: true;
+      /**
+       * Only present, and `false`, when the browser accepted a cookie for a path this page can't
+       * read, so the write couldn't be confirmed by reading it back.
+       */
+      verified?: false;
+    }
+  | { ok: false; reason: WriteFailureReason; message: string };
 
 export interface ValidationIssue {
   severity: 'error' | 'warning';
@@ -74,8 +84,13 @@ export interface CookieInfo {
   /** `true` if this app wrote the cookie through the manager, so its attributes are known. */
   managed: boolean;
   encrypted: boolean;
-  /** Bytes this cookie adds to every request's `Cookie` header (`name=value`). */
+  /** Bytes this cookie adds to every request's `Cookie` header (`name=value`, all copies). */
   bytes: number;
+  /**
+   * Extra copies of this name in the jar, set with another path or domain. They're all sent, and
+   * which one a server reads is undefined, so anything above 0 is usually a bug.
+   */
+  duplicates: number;
   /** Epoch ms, `null` for session cookies, `undefined` when unknown (external cookie). */
   expiresAt: number | null | undefined;
   path?: string | undefined;
@@ -106,6 +121,8 @@ export interface BudgetReport {
   largest: { name: string; bytes: number }[];
   /** Cookies within 10% of the per-cookie limit. */
   nearLimit: string[];
+  /** Names stored more than once, with different paths or domains. */
+  duplicated: string[];
 }
 
 export interface ConsentState {
@@ -120,6 +137,16 @@ export interface ConsentState {
   gpc: boolean;
   /** Categories the user can't enable (for example marketing under GPC). */
   locked: OptionalCategory[];
+}
+
+/** A cookie found in the jar although its category isn't consented. */
+export interface ConsentViolation {
+  name: string;
+  category: OptionalCategory;
+  /** Known vendor, for example `Google Analytics`. */
+  vendor: string | undefined;
+  /** `true` if the manager deleted it, `false` if it only reports it (no decision yet, purging off, or not deletable). */
+  removed: boolean;
 }
 
 export type ConsentInput = Partial<Record<OptionalCategory, boolean>>;

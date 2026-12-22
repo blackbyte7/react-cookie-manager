@@ -1,4 +1,10 @@
-import type { ConsentInput, ConsentState, CookieCategory, OptionalCategory } from './types';
+import type {
+  ConsentInput,
+  ConsentState,
+  ConsentViolation,
+  CookieCategory,
+  OptionalCategory,
+} from './types';
 
 export const OPTIONAL_CATEGORIES: readonly OptionalCategory[] = [
   'functional',
@@ -23,10 +29,24 @@ export interface ConsentOptions {
    * - `ignore`: GPC is not considered
    */
   gpc?: 'lock' | 'default' | 'ignore';
-  /** Delete cookies in a category when its consent is revoked. Defaults to `true`. */
+  /**
+   * What the request's `Sec-GPC` header said (`headers.get('sec-gpc') === '1'`). Pass it when
+   * rendering on the server, and the same value on the client so hydration matches. After
+   * hydration the browser's own signal is used.
+   */
+  gpcSignal?: boolean;
+  /**
+   * Delete cookies in a category when its consent is revoked, and whenever another script sets one
+   * later although the visitor refused it. Defaults to `true`.
+   */
   purgeOnRevoke?: boolean;
-  /** Called after every consent change, for example to forward to Google Consent Mode. */
+  /** Called after every consent change, for example to save proof of consent on your server. */
   onChange?: (next: ConsentState, previous: ConsentState) => void;
+  /**
+   * Called when a cookie this app didn't write shows up in a category without consent, once per
+   * cookie name. Use it to find scripts that ignore your banner.
+   */
+  onViolation?: (violation: ConsentViolation) => void;
 }
 
 export const DEFAULT_CONSENT_COOKIE = 'rcm_consent';
@@ -69,7 +89,6 @@ export interface ResolvedConsentConfig {
   cookieName: string;
   gpcMode: 'lock' | 'default' | 'ignore';
   purgeOnRevoke: boolean;
-  onChange: ConsentOptions['onChange'];
 }
 
 export const resolveConsentConfig = (options: ConsentOptions = {}): ResolvedConsentConfig => ({
@@ -78,7 +97,6 @@ export const resolveConsentConfig = (options: ConsentOptions = {}): ResolvedCons
   cookieName: options.cookieName ?? DEFAULT_CONSENT_COOKIE,
   gpcMode: options.gpc ?? 'lock',
   purgeOnRevoke: options.purgeOnRevoke ?? true,
-  onChange: options.onChange,
 });
 
 const categoriesFrom = (
@@ -162,33 +180,5 @@ export function decideConsent(
   return {
     state: { ...previous, status: 'decided', categories, updatedAt: now, expiresAt, source },
     serialized: JSON.stringify(record),
-  };
-}
-
-export type GoogleConsentValue = 'granted' | 'denied';
-
-/** Google Consent Mode v2 parameters, ready for `gtag('consent', 'update', ...)`. */
-export interface GoogleConsentMode {
-  ad_storage: GoogleConsentValue;
-  ad_user_data: GoogleConsentValue;
-  ad_personalization: GoogleConsentValue;
-  analytics_storage: GoogleConsentValue;
-  functionality_storage: GoogleConsentValue;
-  personalization_storage: GoogleConsentValue;
-  security_storage: GoogleConsentValue;
-}
-
-/** Map consent state to Google Consent Mode v2. */
-export function toGoogleConsentMode(consent: Pick<ConsentState, 'categories'>): GoogleConsentMode {
-  const g = (on: boolean): GoogleConsentValue => (on ? 'granted' : 'denied');
-  const { functional, analytics, marketing } = consent.categories;
-  return {
-    ad_storage: g(marketing),
-    ad_user_data: g(marketing),
-    ad_personalization: g(marketing),
-    analytics_storage: g(analytics),
-    functionality_storage: g(functional),
-    personalization_storage: g(functional),
-    security_storage: 'granted',
   };
 }

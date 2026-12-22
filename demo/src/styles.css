@@ -133,9 +133,9 @@
     padding: 0.5rem 0.9rem;
     background: var(--surface);
     border-radius: var(--radius-sm);
-    box-shadow: var(--shadow-lg);
     &:focus {
       inset-block-start: 0.75rem;
+      box-shadow: var(--shadow-lg); /* only now, or it shows at the edge while hidden */
     }
   }
 
@@ -236,15 +236,15 @@
   .stats {
     display: grid;
     gap: 0.9rem;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
   }
   .inspector {
     display: grid;
     gap: 1.25rem;
     grid-template-columns: minmax(0, 1fr);
     align-items: start;
-    @media (min-width: 1180px) {
-      grid-template-columns: 340px minmax(0, 1fr);
+    @media (min-width: 900px) {
+      grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
       & .inspector-form {
         position: sticky;
         top: 4.5rem;
@@ -546,6 +546,9 @@
       outline-offset: 0;
       border-color: transparent;
     }
+    &[aria-invalid='true'] {
+      border-color: var(--danger);
+    }
   }
   textarea {
     resize: vertical;
@@ -580,12 +583,9 @@
       font-weight: 600;
       font-size: 0.88rem;
     }
-    &[open] {
-      display: grid;
-      gap: 0.8rem;
-      & > summary {
-        margin-bottom: 0.1rem;
-      }
+    /* Margins, not a grid gap: browsers wrap the content of <details> in its own box. */
+    & > * + * {
+      margin-block-start: 0.8rem;
     }
   }
   .hint {
@@ -600,6 +600,9 @@
   }
   .hint-warn {
     color: var(--warn);
+  }
+  .form > [aria-live]:not(:has(li)) {
+    display: contents;
   }
   .issues {
     list-style: none;
@@ -638,9 +641,8 @@
     background: var(--surface-2);
     inline-size: fit-content;
     max-inline-size: 100%;
-    & button {
-      border: 0;
-      background: transparent;
+    & label {
+      position: relative;
       padding: 0.3rem 0.65rem;
       border-radius: 6px;
       font-size: 0.84rem;
@@ -649,10 +651,20 @@
       cursor: pointer;
       display: grid;
       place-items: center;
-      &[aria-checked='true'] {
+      transition:
+        background 0.15s,
+        color 0.15s;
+      &:hover {
+        color: var(--text);
+      }
+      &:has(:checked) {
         background: var(--surface);
         color: var(--text);
         box-shadow: var(--shadow);
+      }
+      &:has(:focus-visible) {
+        outline: 2px solid var(--focus);
+        outline-offset: 1px;
       }
     }
   }
@@ -812,6 +824,61 @@
     & .num {
       text-align: end;
       font-variant-numeric: tabular-nums;
+    }
+  }
+  /* One card per cookie when the table itself gets narrow, whatever the screen size. */
+  .table-wrap:has(.cookie-table) {
+    container-type: inline-size;
+  }
+  @container (max-width: 620px) {
+    .cookie-table {
+      &,
+      & tbody,
+      & tr,
+      & tbody th,
+      & td {
+        display: block;
+      }
+      & thead {
+        display: none;
+      }
+      & tbody tr {
+        position: relative;
+        padding: 0.75rem;
+        border-bottom: 1px solid var(--border);
+        &:last-child {
+          border-bottom: 0;
+        }
+      }
+      & tbody th {
+        padding: 0 4.5rem 0.4rem 0;
+        border: 0;
+      }
+      & tbody td {
+        display: grid;
+        grid-template-columns: 5.5rem minmax(0, 1fr);
+        gap: 0.5rem;
+        padding: 0.15rem 0;
+        border: 0;
+        justify-items: start;
+        text-align: start;
+        &::before {
+          content: attr(data-label);
+          color: var(--muted);
+        }
+      }
+      & .cell-value {
+        max-inline-size: 100%;
+      }
+      & .cell-actions {
+        position: absolute;
+        inset-block-start: 0.5rem;
+        inset-inline-end: 0.5rem;
+        display: block;
+        &::before {
+          content: none;
+        }
+      }
     }
   }
   .cell-name {

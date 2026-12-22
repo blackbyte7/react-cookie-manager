@@ -76,7 +76,7 @@ describe('useCookie', () => {
     expect(onInvalid).toHaveBeenCalled();
 
     act(() => {
-      result.current[1]((prev) => ({ ...(prev ?? { lang: 'en', compact: false }), compact: true }));
+      result.current[1]((prev) => ({ ...prev, compact: true }));
     });
     expect(result.current[0]).toEqual({ lang: 'en', compact: true });
     const first = result.current[0];

@@ -1,14 +1,17 @@
 import {
   type CookieManager,
+  useConsent,
   useCookie,
   useCookieManager,
   useEncryptedCookie,
   type WriteResult,
 } from '@blackbyte7/react-cookie-manager';
-import { ExternalLink, KeyRound, Play, RefreshCw } from 'lucide-react';
+import { ExternalLink, KeyRound, Play, RefreshCw, ShieldAlert } from 'lucide-react';
 import { useId, useState, useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import { Badge, Card, CodeBlock, Segmented } from '../components/ui';
+import { useViolationLog } from '../lib/consentLog';
+import { CATEGORY_LABEL } from '../lib/categories';
 import { useToast } from '../lib/toast';
 
 export function PlaygroundPage() {
@@ -17,15 +20,16 @@ export function PlaygroundPage() {
       <div className="page-head">
         <h1>Playground</h1>
         <p className="muted">
-          The parts other cookie libraries don&apos;t have. Everything here runs against your real
-          cookie jar.
+          Try what makes this more than a wrapper around document.cookie. Everything here runs
+          against your real cookie jar.
         </p>
       </div>
       <div className="grid-2">
         <VerificationCard />
+        <GuardCard />
+        <SyncCard />
         <TypedCookieCard />
         <EncryptedCard />
-        <SyncCard />
       </div>
     </>
   );
@@ -106,7 +110,7 @@ function VerificationCard() {
               <output className="attempt-result" aria-live="polite">
                 {result &&
                   (result.ok ? (
-                    <Badge tone="success">ok</Badge>
+                    <Badge tone="success">stored and read back</Badge>
                   ) : (
                     <>
                       <Badge tone="danger">{result.reason}</Badge>
@@ -118,6 +122,67 @@ function VerificationCard() {
           );
         })}
       </ul>
+    </Card>
+  );
+}
+
+// -------------------------------------------------------------------------------------------------
+
+const TRACKERS = ['_ga', '_fbp', '_hjSessionUser_1', '_uetsid'];
+
+function GuardCard() {
+  const manager = useCookieManager();
+  const consent = useConsent();
+  const violations = useViolationLog();
+  const [next, setNext] = useState(0);
+  const tracker = TRACKERS[next % TRACKERS.length] ?? '_ga';
+  return (
+    <Card
+      title={
+        <>
+          <ShieldAlert size={16} aria-hidden /> Consent guard
+        </>
+      }
+      description="Scripts write to document.cookie behind your back. The guard notices, tells you which vendor it was, and deletes the cookie if the visitor refused that category."
+    >
+      <div className="stack">
+        {consent.status === 'pending' && (
+          <p className="hint hint-warn">
+            You haven&apos;t decided yet, so the guard only reports. Choose &quot;Reject all&quot;
+            to see it delete.
+          </p>
+        )}
+        <div className="row wrap">
+          <button
+            className="btn btn-ghost btn-sm"
+            onClick={() => {
+              // What a third-party script does: no manager, no consent check.
+              document.cookie = `${tracker}=tracked; Path=/; Max-Age=600`;
+              manager.refresh(); // instant feedback in browsers without the Cookie Store API
+              setNext((n) => n + 1);
+            }}
+          >
+            <Play size={14} aria-hidden /> Let a script set {tracker}
+          </button>
+        </div>
+        {violations.length > 0 ? (
+          <ol className="log" aria-label="Violations" aria-live="polite">
+            {violations.map((v) => (
+              <li key={v.id}>
+                <code>{v.name}</code> <span className="muted">{v.vendor}</span>{' '}
+                <Badge>{CATEGORY_LABEL[v.category]}</Badge>{' '}
+                <Badge tone={v.removed ? 'success' : 'warn'}>
+                  {v.removed ? 'deleted' : 'reported'}
+                </Badge>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="muted small">
+            Nothing caught yet. Each cookie name is reported once per page load.
+          </p>
+        )}
+      </div>
     </Card>
   );
 }
@@ -145,11 +210,9 @@ function TypedCookieCard() {
     },
   });
   const raw = useRawCookie('functional_prefs');
-  const current = prefs ?? DEFAULT_PREFS;
-
   const update = (patch: Partial<Prefs>) => {
     setInvalid(null);
-    const result = setPrefs((prev) => ({ ...(prev ?? DEFAULT_PREFS), ...patch }));
+    const result = setPrefs((prev) => ({ ...prev, ...patch }));
     if (!result.ok) notify('error', 'Preferences not saved', result.message);
   };
 
@@ -161,7 +224,7 @@ function TypedCookieCard() {
       <div className="stack">
         <Segmented<Prefs['density']>
           label="Density"
-          value={current.density}
+          value={prefs.density}
           onChange={(density) => {
             update({ density });
           }}
@@ -172,7 +235,7 @@ function TypedCookieCard() {
         />
         <Segmented<Prefs['language']>
           label="Language"
-          value={current.language}
+          value={prefs.language}
           onChange={(language) => {
             update({ language });
           }}
@@ -185,7 +248,7 @@ function TypedCookieCard() {
         <label className="check">
           <input
             type="checkbox"
-            checked={current.tips}
+            checked={prefs.tips}
             onChange={(e) => {
               update({ tips: e.target.checked });
             }}

@@ -26,8 +26,8 @@ function ThemeToggle() {
 }
 
 function ConsentBanner() {
-  const { status, acceptAll, rejectAll } = useConsent();
-  if (status === 'decided') return null;
+  const { hydrated, status, acceptAll, rejectAll } = useConsent();
+  if (!hydrated || status === 'decided') return null;
   return (
     <div role="region" aria-label="Cookie consent">
       <button onClick={() => rejectAll()}>Reject all</button>
@@ -36,9 +36,15 @@ function ConsentBanner() {
   );
 }`;
 
-const SSR = `// Server (Next.js, Remix, Express...): render with the request's cookies.
-const manager = createCookieManager({ initialCookies: request.headers.get('cookie') ?? '' });
-renderToString(<CookieProvider manager={manager}><App /></CookieProvider>);
+const SSR = `// Next.js layout (a Server Component). Pass the request along, so HTML and hydration match.
+// initialCookies is readable in the HTML: pick what the page needs, never session cookies.
+<CookieProvider
+  initialCookies={{ rcm_consent: (await cookies()).get('rcm_consent')?.value ?? '' }}
+  consent={{ version: '2026-11', gpcSignal: (await headers()).get('sec-gpc') === '1' }}
+>
+
+// Server-only code imports from /core, which never loads React.
+import { createCookieManager, serializeCookie } from '@blackbyte7/react-cookie-manager/core';
 
 // Build Set-Cookie headers with the same serializer (HttpOnly is allowed here).
 res.setHeader('Set-Cookie', serializeCookie('sid', token, { httpOnly: true, secure: true, sameSite: 'Lax' }));`;
@@ -58,11 +64,11 @@ const API: [string, string][] = [
   ],
   [
     'useConsent()',
-    'status, categories, gpc, locked, setConsent, acceptAll, rejectAll, resetConsent.',
+    'status, hydrated, categories, gpc, locked, setConsent, acceptAll, rejectAll, resetConsent.',
   ],
   [
     'useCookieList()',
-    'CookieInfo[] with category, bytes, expiry, flags, managed/external, vendor.',
+    'CookieInfo[] with category, bytes, duplicates, expiry, flags, managed/external, vendor.',
   ],
   [
     'useCookieBudget()',
@@ -71,7 +77,10 @@ const API: [string, string][] = [
   ['<ConsentGate category>', 'Renders children only once that category is consented.'],
   ['createCookieManager(options)', 'The framework-agnostic core. Works outside React and for SSR.'],
   ['validateCookie / serializeCookie / parseCookieHeader', 'Pure helpers, usable on the server.'],
-  ['toGoogleConsentMode(consent)', 'Maps consent to Google Consent Mode v2 parameters.'],
+  [
+    'connectGoogleConsentMode(manager)',
+    'Keeps Google Consent Mode v2 in step: default, stored decision, changes.',
+  ],
 ];
 
 export function DocsPage() {
@@ -100,6 +109,12 @@ export function DocsPage() {
         <Card title="API at a glance">
           <div className="table-wrap">
             <table className="table">
+              <thead>
+                <tr>
+                  <th scope="col">Export</th>
+                  <th scope="col">What it does</th>
+                </tr>
+              </thead>
               <tbody>
                 {API.map(([sig, desc]) => (
                   <tr key={sig}>
@@ -119,13 +134,13 @@ export function DocsPage() {
         <Card title="Every write returns a result">
           <CodeBlock
             code={`type WriteResult =
-  | { ok: true }
+  | { ok: true; verified?: false } // false: stored for a path this page can't read
   | { ok: false; reason: WriteFailureReason; message: string };
 
 // reasons: invalid-name · invalid-value · invalid-attribute · httponly-from-js
 //          prefix-violation · samesite-none-requires-secure · partitioned-requires-secure
 //          secure-requires-https · too-large · no-consent · rejected-by-browser
-//          storage-error · encryption-unavailable`}
+//          storage-error · encryption-unavailable · superseded`}
           />
         </Card>
       </div>

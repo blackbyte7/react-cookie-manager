@@ -168,24 +168,24 @@ export function ConsentPage() {
 
         <Card
           title="Google Consent Mode v2"
-          description="toGoogleConsentMode() maps the state for gtag. Call it from consent.onChange."
+          description="connectGoogleConsentMode() sends the denied default, the stored decision on every page load, and later changes."
         >
           <CodeBlock
             label="live payload"
             code={JSON.stringify(toGoogleConsentMode(consent), null, 2)}
           />
           <CodeBlock
-            code={`<CookieProvider consent={{
-  version: '2026-11',
-  onChange: (next) => gtag('consent', 'update', toGoogleConsentMode(next)),
-}}>`}
+            code={`const manager = createCookieManager({ consent: { version: '2026-11' } });
+connectGoogleConsentMode(manager); // once, before the Google tag loads
+
+<CookieProvider manager={manager}>`}
           />
           {log.length > 0 && (
             <>
               <h3 className="subhead">onChange events</h3>
               <ol className="log">
                 {log.map((e) => (
-                  <li key={e.at}>
+                  <li key={e.id}>
                     <time>{new Date(e.at).toLocaleTimeString()}</time>{' '}
                     <code>{e.source ?? 'reset'}</code>{' '}
                     {(['functional', 'analytics', 'marketing'] as const).map((c) => (

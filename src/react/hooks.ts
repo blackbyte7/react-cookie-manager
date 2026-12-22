@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'r
 import type { CookieManager, CookieManagerState } from '../core/manager';
 import type {
   BudgetReport,
-  ConsentInput,
   CookieCategory,
   CookieInfo,
   CookieOptions,
@@ -53,9 +52,13 @@ export function useCookies() {
   );
 }
 
-export interface UseCookieOptions<T> extends CookieOptions {
-  /** Returned while the cookie is missing or invalid. */
-  defaultValue?: T;
+interface CookieHookOptions extends CookieOptions {
+  /** Called when a stored value can't be parsed or fails the schema. */
+  onInvalid?: (raw: string, issues: readonly { message: string }[]) => void;
+}
+
+/** How to turn the cookie string into a `T` and back. */
+export interface CookieCodec<T> {
   /** Store as JSON. Implied by `schema`. */
   json?: boolean;
   /** Any Standard Schema (Zod, Valibot, ArkType...). Values that fail validation read as `defaultValue`. Must be synchronous. */
@@ -64,73 +67,76 @@ export interface UseCookieOptions<T> extends CookieOptions {
   parse?: (raw: string) => T;
   /** Custom encoding. Overrides `json`. */
   serialize?: (value: T) => string;
-  /** Called when a stored value can't be parsed or fails the schema. */
-  onInvalid?: (raw: string, issues: readonly { message: string }[]) => void;
 }
 
-type Checked<T> = { ok: true; value: T } | { ok: false; issues: readonly { message: string }[] };
+/** Without a codec, a cookie is a string and nothing else. */
+type StringOptions = CookieHookOptions & { [K in keyof CookieCodec<never>]?: undefined };
+/** Anything other than a string needs a way to be decoded. Here the codec itself says what `T` is... */
+type TypedCodecOptions<T> = CookieHookOptions &
+  CookieCodec<T> &
+  ({ schema: StandardSchemaV1<unknown, T> } | { parse: (raw: string) => T });
+/** ...while plain JSON takes it from `defaultValue` or an explicit type argument. */
+type JsonOptions<T> = CookieHookOptions & CookieCodec<T> & { json: true };
+
+/** Options for {@link useCookie} and {@link useEncryptedCookie}. */
+export type UseCookieOptions<T> = CookieHookOptions &
+  CookieCodec<T> & {
+    /** Returned while the cookie is missing or invalid. */
+    defaultValue?: T;
+  };
+
+interface Decoded<T> {
+  value: T | undefined;
+  issues?: readonly { message: string }[];
+}
 
 function makeCodec<T>(options: UseCookieOptions<T>) {
   const json = options.json === true || options.schema !== undefined;
-  const check = (value: unknown): Checked<T> => {
-    if (!options.schema) return { ok: true, value: value as T };
+  const check = (value: unknown): Decoded<T> => {
+    if (!options.schema) return { value: value as T };
     const result = options.schema['~standard'].validate(value);
     if (result instanceof Promise) {
-      return { ok: false, issues: [{ message: 'Async schemas are not supported for cookies.' }] };
+      return {
+        value: undefined,
+        issues: [{ message: 'Async schemas are not supported for cookies.' }],
+      };
     }
-    return result.issues ? { ok: false, issues: result.issues } : { ok: true, value: result.value };
+    return result.issues ? { value: undefined, issues: result.issues } : { value: result.value };
   };
   return {
-    decode(raw: string | undefined): T | undefined {
-      if (raw === undefined) return options.defaultValue;
-      let value: unknown = raw;
+    decode(raw: string | undefined): Decoded<T> {
+      if (raw === undefined) return { value: options.defaultValue };
+      let decoded: Decoded<T>;
       try {
-        if (options.parse) value = options.parse(raw);
-        else if (json) value = JSON.parse(raw);
+        decoded = check(
+          options.parse ? options.parse(raw) : json ? (JSON.parse(raw) as unknown) : raw,
+        );
       } catch (error) {
-        options.onInvalid?.(raw, [
-          { message: error instanceof Error ? error.message : 'Parse failed' },
-        ]);
-        return options.defaultValue;
+        const message = error instanceof Error ? error.message : 'Parse failed';
+        decoded = { value: undefined, issues: [{ message }] };
       }
-      const checked = check(value);
-      if (!checked.ok) {
-        options.onInvalid?.(raw, checked.issues);
-        return options.defaultValue;
-      }
-      return checked.value;
+      return decoded.issues ? { ...decoded, value: options.defaultValue } : decoded;
     },
-    encode(value: T): { ok: true; raw: string } | { ok: false; message: string } {
-      const checked = check(value);
-      if (!checked.ok)
-        return { ok: false, message: checked.issues.map((i) => i.message).join('; ') };
+    encode(input: T): { ok: true; raw: string } | { ok: false; message: string } {
+      const { value, issues } = check(input);
+      if (issues) return { ok: false, message: issues.map((i) => i.message).join('; ') };
       const raw = options.serialize
-        ? options.serialize(checked.value)
+        ? options.serialize(value as T)
         : json
-          ? JSON.stringify(checked.value)
-          : String(checked.value);
+          ? JSON.stringify(value)
+          : String(value);
       return { ok: true, raw };
     },
   };
 }
 
 function cookieOptionsOf<T>(options: UseCookieOptions<T>): CookieOptions {
-  const keys = [
-    'maxAge',
-    'expires',
-    'path',
-    'domain',
-    'secure',
-    'sameSite',
-    'partitioned',
-    'category',
-  ] as const;
-  const out: Record<string, unknown> = {};
-  for (const key of keys) if (options[key] !== undefined) out[key] = options[key];
-  return out;
+  const { maxAge, expires, path, domain, secure, sameSite, partitioned, category } = options;
+  return { maxAge, expires, path, domain, secure, sameSite, partitioned, category };
 }
 
-export type SetCookieValue<T> = T | ((previous: T | undefined) => T);
+/** `Read` is what the hook returns: `T` with a `defaultValue`, `T | undefined` without. */
+export type SetCookieValue<T, Read = T | undefined> = T | ((previous: Read) => T);
 
 function useCodecCookie<T>(name: string, options: UseCookieOptions<T>) {
   const manager = useCookieManager();
@@ -140,16 +146,20 @@ function useCodecCookie<T>(name: string, options: UseCookieOptions<T>) {
     optionsRef.current = options;
   });
   const raw = useManagerState(manager, (s) => s.cookies[name]);
-  // Re-decode only when the stored string changes, so object values keep a stable identity.
+  // Decode again only when the stored string changes, so object values keep a stable identity.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const value = useMemo(() => makeCodec(options).decode(raw), [raw]);
+  const decoded = useMemo(() => makeCodec(options).decode(raw), [name, raw]);
+
+  useEffect(() => {
+    if (raw !== undefined && decoded.issues) optionsRef.current.onInvalid?.(raw, decoded.issues);
+  }, [raw, decoded]);
 
   const encode = useCallback(
     (next: SetCookieValue<T>) => {
       const codec = makeCodec(optionsRef.current);
       const resolved =
         typeof next === 'function'
-          ? (next as (previous: T | undefined) => T)(codec.decode(manager.get(name)))
+          ? (next as (previous: T | undefined) => T)(codec.decode(manager.get(name)).value)
           : next;
       const encoded = codec.encode(resolved);
       return { encoded, cookieOptions: cookieOptionsOf(optionsRef.current) };
@@ -157,8 +167,14 @@ function useCodecCookie<T>(name: string, options: UseCookieOptions<T>) {
     [manager, name],
   );
   const remove = useCallback(() => manager.remove(name), [manager, name]);
-  return { manager, value, encode, remove };
+  return { manager, value: decoded.value, encode, remove };
 }
+
+type CookieState<T, Read> = [
+  value: Read,
+  set: (next: SetCookieValue<T, Read>, overrides?: CookieOptions) => WriteResult,
+  remove: () => WriteResult,
+];
 
 /**
  * One cookie as React state. Only re-renders when *this* cookie changes.
@@ -168,14 +184,33 @@ function useCodecCookie<T>(name: string, options: UseCookieOptions<T>) {
  * const [prefs, setPrefs] = useCookie('prefs', { schema: PrefsSchema, defaultValue: { lang: 'en' } });
  * ```
  */
-export function useCookie<T = string>(
+export function useCookie<T extends string = string>(
+  name: string,
+  options: StringOptions & { defaultValue: NoInfer<T> },
+): CookieState<T, T>;
+export function useCookie<T extends string = string>(
+  name: string,
+  options?: StringOptions & { defaultValue?: undefined },
+): CookieState<T, T | undefined>;
+export function useCookie<T>(
+  name: string,
+  options: TypedCodecOptions<T> & { defaultValue: NoInfer<T> },
+): CookieState<T, T>;
+// Not merged with the one above: a union would infer `T` from `defaultValue` too, and widen a
+// schema's `'en' | 'de'` to `string`.
+export function useCookie<T>(
+  name: string,
+  // eslint-disable-next-line @typescript-eslint/unified-signatures
+  options: JsonOptions<T> & { defaultValue: T },
+): CookieState<T, T>;
+export function useCookie<T>(
+  name: string,
+  options: (TypedCodecOptions<T> | JsonOptions<T>) & { defaultValue?: undefined },
+): CookieState<T, T | undefined>;
+export function useCookie<T>(
   name: string,
   options: UseCookieOptions<T> = {},
-): [
-  value: T | undefined,
-  set: (next: SetCookieValue<T>, overrides?: CookieOptions) => WriteResult,
-  remove: () => WriteResult,
-] {
+): CookieState<T, T | undefined> {
   const { manager, value, encode, remove } = useCodecCookie(name, options);
   const set = useCallback(
     (next: SetCookieValue<T>, overrides?: CookieOptions): WriteResult => {
@@ -188,16 +223,41 @@ export function useCookie<T = string>(
   return [value, set, remove];
 }
 
-/** Like {@link useCookie}, but the value is AES-GCM encrypted at rest. The setter is async. Requires `encryption` on the provider. */
-export function useEncryptedCookie<T = string>(
-  name: string,
-  options: UseCookieOptions<T> = {},
-): [
-  value: T | undefined,
-  set: (next: SetCookieValue<T>, overrides?: CookieOptions) => Promise<WriteResult>,
+type EncryptedCookieState<T, Read> = [
+  value: Read,
+  set: (next: SetCookieValue<T, Read>, overrides?: CookieOptions) => Promise<WriteResult>,
   remove: () => WriteResult,
   status: { pending: boolean; error: CookieInfo['error'] },
-] {
+];
+
+/** Like {@link useCookie}, but the value is AES-GCM encrypted at rest. The setter is async. Requires `encryption` on the provider. */
+export function useEncryptedCookie<T extends string = string>(
+  name: string,
+  options: StringOptions & { defaultValue: NoInfer<T> },
+): EncryptedCookieState<T, T>;
+export function useEncryptedCookie<T extends string = string>(
+  name: string,
+  options?: StringOptions & { defaultValue?: undefined },
+): EncryptedCookieState<T, T | undefined>;
+export function useEncryptedCookie<T>(
+  name: string,
+  options: TypedCodecOptions<T> & { defaultValue: NoInfer<T> },
+): EncryptedCookieState<T, T>;
+// Not merged with the one above: a union would infer `T` from `defaultValue` too, and widen a
+// schema's `'en' | 'de'` to `string`.
+export function useEncryptedCookie<T>(
+  name: string,
+  // eslint-disable-next-line @typescript-eslint/unified-signatures
+  options: JsonOptions<T> & { defaultValue: T },
+): EncryptedCookieState<T, T>;
+export function useEncryptedCookie<T>(
+  name: string,
+  options: (TypedCodecOptions<T> | JsonOptions<T>) & { defaultValue?: undefined },
+): EncryptedCookieState<T, T | undefined>;
+export function useEncryptedCookie<T>(
+  name: string,
+  options: UseCookieOptions<T> = {},
+): EncryptedCookieState<T, T | undefined> {
   const { manager, value, encode, remove } = useCodecCookie(name, options);
   const pending = useManagerState(
     manager,
@@ -222,18 +282,22 @@ export function useEncryptedCookie<T = string>(
 export function useConsent() {
   const manager = useCookieManager();
   const consent = useManagerState(manager, (s) => s.consent);
+  const hydrated = useManagerState(manager, (s) => s.hydrated);
   return useMemo(
     () => ({
       ...consent,
+      /**
+       * `false` in server-rendered HTML and while hydrating, when the visitor's cookies aren't
+       * known. Wait for it before showing a banner, or people who already decided see it flash.
+       */
+      hydrated,
       hasConsent: (category: CookieCategory) => consent.categories[category],
-      setConsent: (input: ConsentInput, source?: string) => {
-        manager.setConsent(input, source);
-      },
+      setConsent: manager.setConsent,
       acceptAll: manager.acceptAll,
       rejectAll: manager.rejectAll,
       resetConsent: manager.resetConsent,
     }),
-    [consent, manager],
+    [consent, hydrated, manager],
   );
 }
 

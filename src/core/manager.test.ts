@@ -91,7 +91,7 @@ describe('createCookieManager: writes', () => {
     expect(m.validate('x', '1', { path: '/admin' })).toEqual([
       expect.objectContaining({ severity: 'warning', field: 'path' }),
     ]);
-    expect(m.set('x', '1', { path: '/admin' })).toEqual({ ok: true });
+    expect(m.set('x', '1', { path: '/admin' })).toEqual({ ok: true, verified: false });
     expect(m.has('x')).toBe(false);
   });
 

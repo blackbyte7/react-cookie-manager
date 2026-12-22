@@ -17,6 +17,7 @@ export function clearCookieJar() {
 }
 
 beforeEach(() => {
+  if (typeof document === 'undefined') return; // tests that run in Node
   clearCookieJar();
   localStorage.clear();
 });

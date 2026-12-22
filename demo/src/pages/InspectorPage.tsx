@@ -26,7 +26,7 @@ export function InspectorPage() {
   const manager = useCookieManager();
   const [editing, setEditing] = useState<CookieInfo | null>(null);
 
-  const managed = list.filter((c) => c.managed).length;
+  const managed = list.filter((c) => c.managed || c.internal).length;
   const enabled = (['functional', 'analytics', 'marketing'] as const).filter(
     (c) => consent.categories[c],
   );
@@ -58,11 +58,13 @@ export function InspectorPage() {
             </>
           }
           hint={
-            budget.level === 'ok'
-              ? 'Sent with every request to this site.'
-              : budget.level === 'warn'
-                ? 'Getting close to the common 8 KB server limit.'
-                : 'Over budget: servers may answer 431 Request Header Fields Too Large.'
+            budget.duplicated.length
+              ? `Sent more than once: ${budget.duplicated.join(', ')}`
+              : budget.level === 'ok'
+                ? 'Sent with every request to this site.'
+                : budget.level === 'warn'
+                  ? 'Getting close to the common 8 KB server limit.'
+                  : 'Over budget: servers may answer 431 Request Header Fields Too Large.'
           }
         >
           <Meter

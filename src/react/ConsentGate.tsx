@@ -9,7 +9,11 @@ export interface ConsentGateProps {
   fallback?: ReactNode;
 }
 
-/** Render children (analytics snippets, embeds, chat widgets...) only once their category is consented. */
+/**
+ * Render children (analytics snippets, embeds, chat widgets...) only once their category is
+ * consented. Revoking consent unmounts them, but a script that already ran stays loaded until the
+ * page reloads.
+ */
 export function ConsentGate({ category, children, fallback = null }: ConsentGateProps) {
   const { categories } = useConsent();
   return <>{categories[category] ? children : fallback}</>;

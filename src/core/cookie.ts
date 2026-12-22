@@ -6,11 +6,13 @@ import type {
   ValidationIssue,
 } from './types';
 
-/** Browsers guarantee at least 4096 bytes for `name=value` (RFC 6265bis §5.6). */
+/** Browsers reject a cookie whose name plus value (without the `=`) is larger than this (RFC 6265bis). */
 export const COOKIE_MAX_BYTES = 4096;
 /** Common server limit for the whole request header block (nginx `large_client_header_buffers`, Apache `LimitRequestFieldSize`). */
 export const DEFAULT_HEADER_BUDGET = 8192;
-/** Browsers clamp `Max-Age`/`Expires` to 400 days (RFC 6265bis §5.5). */
+/** Browsers ignore a `Path`/`Domain` attribute longer than this (RFC 6265bis), silently falling back to the default. */
+const ATTR_MAX_BYTES = 1024;
+/** Browsers clamp `Max-Age`/`Expires` to 400 days (RFC 6265bis). */
 export const MAX_COOKIE_LIFETIME_SECONDS = 400 * 24 * 60 * 60;
 
 // RFC 6265 `token`: any CHAR except CTLs and separators.
@@ -19,6 +21,9 @@ const NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 // eslint-disable-next-line no-control-regex
 const ATTR_UNSAFE_RE = /[;\u0000-\u001f\u007f]/;
 const DOMAIN_RE = /^\.?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/i;
+
+// Half of a surrogate pair, for example an emoji cut by `slice()`. Can't be encoded as UTF-8.
+const LONE_SURROGATE_RE = /\p{Surrogate}/u;
 
 const encoder = new TextEncoder();
 export const byteLength = (s: string): number => encoder.encode(s).length;
@@ -48,24 +53,67 @@ export const encodeValue = (value: string): string =>
   encodeURIComponent(value).replace(/%(2[346BF]|3[AC-F]|40|5[BDE]|60|7[BCD])/g, decodeURIComponent);
 
 /**
+ * A map keyed by cookie name. It has no prototype, so a cookie called `constructor` or `__proto__`
+ * is just a key, and looking up a missing one gives `undefined`.
+ */
+export const createCookieMap = (from?: Record<string, string>): Record<string, string> => {
+  const map = Object.create(null) as Record<string, string>;
+  if (from) for (const [name, value] of Object.entries(from)) map[name] = value;
+  return map;
+};
+
+/** What the jar holds, measured from the string the browser really sends. */
+export interface CookieJar {
+  values: Record<string, string>;
+  /** Per name: bytes of all its `name=value` pairs, and how many there are. */
+  sizes: Map<string, { bytes: number; copies: number }>;
+  headerBytes: number;
+}
+
+/**
  * Parse a `Cookie` header or `document.cookie` string. The first occurrence of a name wins, which
  * matches browser ordering (longest path first).
  */
-export function parseCookieHeader(header: string | null | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!header) return out;
-  for (const part of header.split(';')) {
+export function parseCookieJar(header: string | null | undefined): CookieJar {
+  const values = createCookieMap();
+  const sizes: CookieJar['sizes'] = new Map();
+  for (const part of (header ?? '').split(';')) {
     const eq = part.indexOf('=');
     if (eq === -1) continue;
     const name = part.slice(0, eq).trim();
-    if (!name || Object.hasOwn(out, name)) continue;
+    if (!name) continue;
     let value = part.slice(eq + 1).trim();
+    const bytes = byteLength(name) + 1 + byteLength(value);
+    const seen = sizes.get(name);
+    if (seen) {
+      seen.bytes += bytes;
+      seen.copies++;
+      continue;
+    }
+    sizes.set(name, { bytes, copies: 1 });
     if (value.length >= 2 && value.startsWith('"') && value.endsWith('"'))
       value = value.slice(1, -1);
-    out[name] = safeDecode(value);
+    values[name] = safeDecode(value);
   }
-  return out;
+  return { values, sizes, headerBytes: byteLength((header ?? '').trim()) };
 }
+
+/** The same shape for values that don't come from a cookie string (storage fallbacks, plain maps). */
+export function jarFromValues(input: Record<string, string>): CookieJar {
+  const values = createCookieMap(input);
+  const sizes: CookieJar['sizes'] = new Map();
+  let headerBytes = 0;
+  for (const [name, value] of Object.entries(values)) {
+    const bytes = byteLength(name) + 1 + byteLength(encodeValue(value));
+    sizes.set(name, { bytes, copies: 1 });
+    headerBytes += bytes + (headerBytes > 0 ? 2 : 0);
+  }
+  return { values, sizes, headerBytes };
+}
+
+/** Name→value map of a `Cookie` header or `document.cookie` string. */
+export const parseCookieHeader = (header: string | null | undefined): Record<string, string> =>
+  parseCookieJar(header).values;
 
 /** All values for a name (a jar can hold the same name for different paths/domains). */
 export function parseAllOccurrences(header: string, name: string): string[] {
@@ -127,6 +175,12 @@ export function validateCookie(
   }
   if (typeof value !== 'string') {
     error('value', 'invalid-value', 'Cookie values must be strings.');
+  } else if (LONE_SURROGATE_RE.test(value)) {
+    error(
+      'value',
+      'invalid-value',
+      'The value contains half of a surrogate pair (often an emoji cut in two) and cannot be encoded.',
+    );
   }
 
   if (options.httpOnly && ctx.fromScript) {
@@ -143,6 +197,12 @@ export function validateCookie(
       'path',
       'invalid-attribute',
       'Path must start with "/" and must not contain ";" or control characters.',
+    );
+  } else if (byteLength(path) > ATTR_MAX_BYTES) {
+    error(
+      'path',
+      'invalid-attribute',
+      `Path is longer than ${ATTR_MAX_BYTES} bytes; browsers would ignore it.`,
     );
   } else if (ctx.pathname !== undefined && !pathMatches(path, ctx.pathname)) {
     warn('path', `The cookie won't be visible on this page (${ctx.pathname}), only under ${path}.`);
@@ -219,6 +279,21 @@ export function validateCookie(
   if (lowerName.startsWith('__secure-') && !secure) {
     error('name', 'prefix-violation', 'Cookies prefixed with __Secure- must be Secure.');
   }
+  if (lowerName.startsWith('__http-') || lowerName.startsWith('__host-http-')) {
+    if (ctx.fromScript) {
+      error(
+        'name',
+        'httponly-from-js',
+        'Cookies prefixed with __Http- or __Host-Http- can only be set by a server (Set-Cookie).',
+      );
+    } else if (!secure || !options.httpOnly) {
+      error(
+        'name',
+        'prefix-violation',
+        'Cookies prefixed with __Http- or __Host-Http- must be Secure and HttpOnly.',
+      );
+    }
+  }
   if (lowerName.startsWith('__host-')) {
     if (!secure || path !== '/' || options.domain !== undefined) {
       error(
@@ -229,8 +304,8 @@ export function validateCookie(
     }
   }
 
-  if (typeof name === 'string' && typeof value === 'string') {
-    const bytes = byteLength(name) + 1 + byteLength(encodeValue(value));
+  if (typeof name === 'string' && typeof value === 'string' && !LONE_SURROGATE_RE.test(value)) {
+    const bytes = byteLength(name) + byteLength(encodeValue(value));
     if (bytes > COOKIE_MAX_BYTES) {
       error(
         'value',
@@ -251,7 +326,8 @@ export function serializeCookie(
 ): string {
   let out = `${name}=${encodeValue(value)}`;
   if (options.maxAge !== undefined) {
-    out += `; Max-Age=${Math.trunc(options.maxAge)}`;
+    // Round up, so a fraction of a second doesn't turn into "delete now".
+    out += `; Max-Age=${Math.ceil(options.maxAge)}`;
   } else if (options.expires !== undefined) {
     const date = options.expires instanceof Date ? options.expires : new Date(options.expires);
     out += `; Expires=${date.toUTCString()}`;
@@ -300,13 +376,17 @@ const PREFIX_CATEGORIES: readonly [string, CookieCategory][] = [
   ['marketing_', 'marketing'],
 ];
 
-/** Guess a category for a cookie this app didn't write: known vendor patterns first, then `category_` name prefixes. */
+/** Guess a category from a cookie's name: known vendor patterns first, then `category_` name prefixes. */
 export function categorizeCookie(name: string): CookieCategory | undefined {
   for (const { pattern, category } of KNOWN_COOKIE_PATTERNS)
     if (pattern.test(name)) return category;
   for (const [prefix, category] of PREFIX_CATEGORIES) if (name.startsWith(prefix)) return category;
   return undefined;
 }
+
+/** The vendor behind a cookie name, if it matches {@link KNOWN_COOKIE_PATTERNS}. */
+export const vendorOf = (name: string): string | undefined =>
+  KNOWN_COOKIE_PATTERNS.find((p) => p.pattern.test(name))?.vendor;
 
 /** `foo.bar.example.com` → `['foo.bar.example.com', 'bar.example.com', 'example.com']`, used to purge cookies whose domain we don't know. */
 export function domainCandidates(hostname: string): string[] {

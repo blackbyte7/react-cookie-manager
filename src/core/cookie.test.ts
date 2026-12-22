@@ -77,10 +77,11 @@ describe('validateCookie', () => {
     expect(errors('__Host-id', 'v', { secure: true }, localhost)).toEqual([]);
   });
   it('measures size in encoded UTF-8 bytes', () => {
-    expect(errors('a', 'x'.repeat(4094), {}, https)).toEqual([]);
-    expect(errors('a', 'x'.repeat(4095), {}, https)).toEqual(['too-large']);
+    // name + value, without the "="
+    expect(errors('a', 'x'.repeat(4095), {}, https)).toEqual([]);
+    expect(errors('a', 'x'.repeat(4096), {}, https)).toEqual(['too-large']);
     // "€" is 3 bytes, 9 once percent-encoded
-    expect(errors('a', '€'.repeat(455), {}, https)).toEqual(['too-large']);
+    expect(errors('a', '€'.repeat(456), {}, https)).toEqual(['too-large']);
   });
   it('warns about lifetimes over 400 days', () => {
     const issues = validateCookie('a', 'v', { maxAge: 500 * 86400 }, https);

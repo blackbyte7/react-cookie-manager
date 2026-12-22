@@ -30,7 +30,7 @@ interface FormState {
   path: string;
   domain: string;
   sameSite: SameSite;
-  secure: boolean | 'auto';
+  secure: 'auto' | 'on' | 'off';
   partitioned: boolean;
   httpOnly: boolean;
   encrypt: boolean;
@@ -57,6 +57,7 @@ export function CookieForm() {
   const [form, setForm] = useState<FormState>(INITIAL);
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
+  const issuesId = useId();
   const ids = {
     name: useId(),
     value: useId(),
@@ -76,7 +77,7 @@ export function CookieForm() {
     path: form.path || '/',
     domain: form.domain.trim() || undefined,
     sameSite: form.sameSite,
-    secure: form.secure === 'auto' ? undefined : form.secure,
+    secure: form.secure === 'auto' ? undefined : form.secure === 'on',
     partitioned: form.partitioned || undefined,
     httpOnly: form.httpOnly || undefined,
   };
@@ -85,6 +86,10 @@ export function CookieForm() {
   const issues = manager.validate(form.name, form.value, options);
   const visibleIssues = touched || form.name ? issues : [];
   const errors = issues.filter((i) => i.severity === 'error');
+  const invalid = (field: (typeof issues)[number]['field']) =>
+    visibleIssues.some((i) => i.field === field && i.severity === 'error')
+      ? ({ 'aria-invalid': true, 'aria-describedby': issuesId } as const)
+      : undefined;
   const needsConsent = form.category !== 'essential' && !consent.categories[form.category];
 
   const onSubmit = async (event: SubmitEvent<HTMLFormElement>) => {
@@ -115,6 +120,7 @@ export function CookieForm() {
         <label htmlFor={ids.name}>Name</label>
         <input
           id={ids.name}
+          {...invalid('name')}
           value={form.name}
           onChange={(e) => {
             patch({ name: e.target.value });
@@ -129,6 +135,7 @@ export function CookieForm() {
         <label htmlFor={ids.value}>Value</label>
         <textarea
           id={ids.value}
+          {...invalid('value')}
           value={form.value}
           onChange={(e) => {
             patch({ value: e.target.value });
@@ -188,6 +195,7 @@ export function CookieForm() {
             <label htmlFor={ids.path}>Path</label>
             <input
               id={ids.path}
+              {...invalid('path')}
               value={form.path}
               onChange={(e) => {
                 patch({ path: e.target.value });
@@ -199,6 +207,7 @@ export function CookieForm() {
             <label htmlFor={ids.domain}>Domain</label>
             <input
               id={ids.domain}
+              {...invalid('domain')}
               value={form.domain}
               onChange={(e) => {
                 patch({ domain: e.target.value });
@@ -223,23 +232,22 @@ export function CookieForm() {
             ]}
           />
         </div>
+        <div className="field">
+          <span className="label">Secure</span>
+          <Segmented<FormState['secure']>
+            label="Secure"
+            value={form.secure}
+            onChange={(secure) => {
+              patch({ secure });
+            }}
+            options={[
+              { value: 'auto', label: 'Auto (on for HTTPS)' },
+              { value: 'on', label: 'On' },
+              { value: 'off', label: 'Off' },
+            ]}
+          />
+        </div>
         <div className="checks">
-          <label>
-            <input
-              type="checkbox"
-              checked={form.secure !== false}
-              ref={(el) => {
-                if (el) el.indeterminate = form.secure === 'auto';
-              }}
-              onChange={() => {
-                patch({ secure: form.secure === 'auto' ? true : form.secure ? false : 'auto' });
-              }}
-            />
-            Secure{' '}
-            <span className="muted">
-              ({form.secure === 'auto' ? 'auto: on for HTTPS' : form.secure ? 'on' : 'off'})
-            </span>
-          </label>
           <label>
             <input
               type="checkbox"
@@ -273,8 +281,9 @@ export function CookieForm() {
         </div>
       </details>
 
-      {visibleIssues.length > 0 && (
-        <ul className="issues" aria-live="polite">
+      {/* Always rendered: a live region that appears together with its text isn't announced. */}
+      <div id={issuesId} aria-live="polite">
+        <ul className="issues">
           {visibleIssues.map((issue) => (
             <li key={issue.message} className={`issue issue-${issue.severity}`}>
               {issue.severity === 'error' ? (
@@ -288,7 +297,7 @@ export function CookieForm() {
             </li>
           ))}
         </ul>
-      )}
+      </div>
 
       <button
         className="btn btn-primary"

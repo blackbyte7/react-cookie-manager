@@ -15,17 +15,18 @@ import {
   resolveConsentConfig,
 } from './consent';
 import {
-  byteLength,
   categorizeCookie,
   COOKIE_MAX_BYTES,
+  type CookieJar,
+  createCookieMap,
   DEFAULT_HEADER_BUDGET,
   domainCandidates,
-  encodeValue,
-  KNOWN_COOKIE_PATTERNS,
+  jarFromValues,
+  MAX_COOKIE_LIFETIME_SECONDS,
   normalizeSameSite,
-  parseCookieHeader,
-  pathMatches,
+  parseCookieJar,
   validateCookie,
+  vendorOf,
 } from './cookie';
 import {
   cryptoAvailable,
@@ -35,14 +36,17 @@ import {
   type KeySource,
   resolveKey,
 } from './crypto';
+import { createMetaStore, normalizeDomain } from './meta';
+import { parseImport, serializeExport } from './transfer';
 import type {
   BudgetReport,
   ConsentInput,
   ConsentState,
+  ConsentViolation,
   CookieCategory,
   CookieInfo,
   CookieOptions,
-  SameSite,
+  OptionalCategory,
   StorageMechanism,
   ValidationIssue,
   WriteFailureReason,
@@ -53,7 +57,12 @@ export class CookieManagerError extends Error {
   override readonly name = 'CookieManagerError';
   constructor(
     readonly code:
-      'decrypt-failed' | 'encrypt-failed' | 'storage-error' | 'key-unavailable' | 'callback-failed',
+      | 'decrypt-failed'
+      | 'encrypt-failed'
+      | 'storage-error'
+      | 'key-unavailable'
+      | 'key-not-persisted'
+      | 'callback-failed',
     message: string,
     readonly cookie?: string,
     options?: ErrorOptions,
@@ -63,7 +72,7 @@ export class CookieManagerError extends Error {
 }
 
 export interface CookieManagerOptions {
-  /** Cookies known up front: a `Cookie` header string or a name→value map. Use it for SSR. */
+  /** Cookies known up front: a `Cookie` header string or a name→value map. Use it for SSR. In a client component these end up readable in the HTML, so leave out HttpOnly cookies. */
   initialCookies?: string | Record<string, string>;
   /** Storage to use when cookies are disabled. Defaults to `localStorage`, then memory. `false` means memory only. */
   fallback?: 'localStorage' | 'memory' | false;
@@ -88,6 +97,7 @@ export interface CookieManagerOptions {
 export interface ManagerHandlers {
   onError?: ((error: CookieManagerError) => void) | undefined;
   onConsentChange?: ((next: ConsentState, previous: ConsentState) => void) | undefined;
+  onViolation?: ((violation: ConsentViolation) => void) | undefined;
 }
 
 export interface CookieManagerState {
@@ -97,19 +107,12 @@ export interface CookieManagerState {
   readonly consent: ConsentState;
   /** `false` only while encrypted cookies are being decrypted. */
   readonly ready: boolean;
+  /**
+   * `false` while the visitor's cookies aren't known yet: in server-rendered HTML, and during
+   * hydration, unless `initialCookies` was passed. Don't show a consent banner until it's `true`.
+   */
+  readonly hydrated: boolean;
   readonly revision: number;
-}
-
-interface Meta {
-  category: CookieCategory;
-  path: string;
-  domain?: string | undefined;
-  secure: boolean;
-  sameSite: SameSite;
-  partitioned: boolean;
-  expiresAt: number | null;
-  encrypted: boolean;
-  updatedAt: number;
 }
 
 type DecryptEntry =
@@ -117,7 +120,8 @@ type DecryptEntry =
   | { payload: string; status: 'ok'; plaintext: string }
   | { payload: string; status: 'failed' };
 
-const META_KEY = 'rcm:meta';
+/** Longest delay `setTimeout` supports. */
+const MAX_TIMEOUT = 2 ** 31 - 1;
 const CHANNEL = 'react-cookie-manager';
 
 const fail = (reason: WriteFailureReason, message: string): WriteResult => ({
@@ -126,11 +130,17 @@ const fail = (reason: WriteFailureReason, message: string): WriteResult => ({
   message,
 });
 const OK: WriteResult = { ok: true };
+const UNVERIFIED: WriteResult = { ok: true, verified: false };
 
-const shallowEqual = (a: Record<string, string>, b: Record<string, string>) => {
-  const ak = Object.keys(a);
-  if (ak.length !== Object.keys(b).length) return false;
-  return ak.every((k) => Object.hasOwn(b, k) && a[k] === b[k]);
+const sameJar = (a: CookieJar, b: CookieJar) => {
+  const names = Object.keys(a.values);
+  return (
+    a.headerBytes === b.headerBytes &&
+    names.length === Object.keys(b.values).length &&
+    names.every(
+      (n) => a.values[n] === b.values[n] && a.sizes.get(n)?.copies === b.sizes.get(n)?.copies,
+    )
+  );
 };
 
 /** Merge option objects, ignoring `undefined` so explicit-undefined keys don't erase defaults. */
@@ -148,6 +158,9 @@ const isHttps = () => typeof location !== 'undefined' && location.protocol === '
 const secureContext = () =>
   isHttps() || (typeof globalThis.isSecureContext === 'boolean' && globalThis.isSecureContext);
 
+const isOptional = (category: CookieCategory | undefined): category is OptionalCategory =>
+  category !== undefined && category !== 'essential';
+
 export type CookieManager = ReturnType<typeof createCookieManager>;
 
 /**
@@ -160,9 +173,9 @@ export function createCookieManager(options: CookieManagerOptions = {}) {
   const encryptionEnabled = options.encryption !== undefined && options.encryption !== false;
   const keySource = typeof options.encryption === 'object' ? options.encryption.key : undefined;
   const initial =
-    typeof options.initialCookies === 'string'
-      ? parseCookieHeader(options.initialCookies)
-      : { ...options.initialCookies };
+    typeof options.initialCookies === 'object'
+      ? jarFromValues(options.initialCookies)
+      : parseCookieJar(options.initialCookies);
 
   const log = (...args: unknown[]) => {
     if (options.debug) console.debug('[cookie-manager]', ...args);
@@ -170,208 +183,270 @@ export function createCookieManager(options: CookieManagerOptions = {}) {
   // Callbacks can be swapped after creation (React passes the latest props through setHandlers).
   let handlers: ManagerHandlers = {
     onError: options.onError,
-    onConsentChange: consentConfig.onChange,
+    onConsentChange: options.consent?.onChange,
+    onViolation: options.consent?.onViolation,
   };
   const report = (error: CookieManagerError) => {
     log(error);
     handlers.onError?.(error);
   };
+  /** Run an app callback. If it throws, that's reported instead of breaking the write that caused it. */
+  const callback = (name: string, run: () => void) => {
+    try {
+      run();
+    } catch (cause) {
+      report(new CookieManagerError('callback-failed', `${name} threw`, undefined, { cause }));
+    }
+  };
 
   const backend: Backend = (() => {
     if (options.backend) return options.backend;
-    if (!isBrowser()) return createMemoryBackend(initial);
+    if (!isBrowser()) return createMemoryBackend(initial.values);
     if (cookiesWork()) return createDocumentBackend();
     if (options.fallback !== 'memory' && options.fallback !== false) {
       const storage = usableLocalStorage();
       if (storage) return createLocalStorageBackend(storage);
     }
-    return createMemoryBackend(initial);
+    return createMemoryBackend(initial.values);
   })();
   log('storage:', backend.kind);
 
-  // Metadata for cookies this app wrote: attributes aren't readable from document.cookie, so we remember them.
-  const metaStorage = isBrowser() ? usableLocalStorage() : undefined;
-  const meta = new Map<string, Meta>();
-  try {
-    const stored = metaStorage?.getItem(META_KEY);
-    if (stored)
-      for (const [k, v] of Object.entries(JSON.parse(stored) as Record<string, Meta>))
-        meta.set(k, v);
-  } catch {
-    // corrupt metadata only loses attribute memory, never cookies
-  }
-  const persistMeta = () => {
-    try {
-      metaStorage?.setItem(META_KEY, JSON.stringify(Object.fromEntries(meta)));
-    } catch (cause) {
+  // A memory jar belongs to this manager alone, so it must not share metadata through localStorage.
+  const meta = createMetaStore(
+    isBrowser() && backend.kind !== 'memory' ? usableLocalStorage() : undefined,
+    (cause) => {
       report(
         new CookieManagerError('storage-error', 'Could not persist cookie metadata', undefined, {
           cause,
         }),
       );
-    }
-  };
+    },
+  );
 
   const decrypts = new Map<string, DecryptEntry>();
   let keyPromise: Promise<CryptoKey> | undefined;
   const getKey = () => {
-    keyPromise ??= resolveKey(keySource).then(({ key, persistent }) => {
-      if (!persistent) log('IndexedDB unavailable: encrypted cookies will not survive a reload');
-      return key;
-    });
+    keyPromise ??= resolveKey(keySource).then(
+      ({ key, persistent }) => {
+        if (!persistent) {
+          report(
+            new CookieManagerError(
+              'key-not-persisted',
+              'IndexedDB is unavailable, so encrypted cookies become unreadable after a reload.',
+            ),
+          );
+        }
+        return key;
+      },
+      (cause: unknown) => {
+        keyPromise = undefined; // let the next call try again
+        report(
+          new CookieManagerError('key-unavailable', 'Could not load the key', undefined, { cause }),
+        );
+        throw cause;
+      },
+    );
     return keyPromise;
   };
 
-  let raw: Record<string, string> = backend.readAll();
+  const readJar = (): CookieJar => backend.readJar?.() ?? jarFromValues(backend.readAll());
+  // Metadata was loaded before this read; see MetaStore.prune for why the order matters.
+  let jar = readJar();
+  let connections = 0;
+  meta.prune((name) => Object.hasOwn(jar.values, name));
 
-  const gpc = detectGpc();
-  let consent = readConsent(raw[consentConfig.cookieName], consentConfig, gpc);
+  const serverGpc = options.consent?.gpcSignal === true;
+  const gpc = isBrowser() ? detectGpc() : serverGpc;
+  const consentIn = (source: CookieJar, signal: boolean) =>
+    readConsent(source.values[consentConfig.cookieName], consentConfig, signal);
+  let consent = consentIn(jar, gpc);
+  /** The record `consent` was read from, to notice when another tab or the server replaces it. */
+  let consentRecord = jar.values[consentConfig.cookieName];
+  /** Our own write or delete also picked up somebody else's change, which still has to be handled. */
+  let foreignChanges = false;
+
+  /** Read the jar after changing `name` ourselves. */
+  const rereadAfter = (name: string) => {
+    const before = jar;
+    jar = readJar();
+    const names = new Set([...Object.keys(before.values), ...Object.keys(jar.values)]);
+    names.delete(name);
+    for (const other of names) {
+      if (before.values[other] === jar.values[other]) continue;
+      foreignChanges = true;
+      if (connections > 0) queueMicrotask(refresh);
+      return;
+    }
+  };
 
   const listeners = new Set<() => void>();
-  let state: CookieManagerState;
   let revision = 0;
   let batchDepth = 0;
+  /** `state` no longer matches the jar and has to be rebuilt before the next read. */
+  let stale = false;
+  /** Listeners haven't been told about the latest change yet. */
   let dirty = false;
+  /** Other tabs haven't been told about the latest change yet. */
+  let unannounced = false;
 
-  const categoryOf = (name: string): CookieCategory | 'unclassified' => {
-    if (name === consentConfig.cookieName) return 'essential';
-    return (
-      meta.get(name)?.category ??
-      options.categorize?.(name) ??
-      categorizeCookie(name) ??
-      'unclassified'
-    );
-  };
+  const inferCategory = (name: string): CookieCategory | undefined =>
+    meta.get(name)?.category ?? options.categorize?.(name) ?? categorizeCookie(name);
 
   const scheduleDecrypt = (name: string, payload: string) => {
     decrypts.set(name, { payload, status: 'pending' });
-    void getKey()
-      .then((key) => decryptValue(key, name, payload))
-      .then(
-        (plaintext) => {
-          if (decrypts.get(name)?.payload !== payload) return;
-          decrypts.set(name, { payload, status: 'ok', plaintext });
-        },
-        (cause: unknown) => {
-          if (decrypts.get(name)?.payload !== payload) return;
-          decrypts.set(name, { payload, status: 'failed' });
-          report(
-            new CookieManagerError('decrypt-failed', `Could not decrypt cookie "${name}"`, name, {
-              cause,
-            }),
-          );
-        },
-      )
-      .finally(() => {
-        commit();
-      });
+    const settle = (entry: DecryptEntry) => {
+      if (decrypts.get(name)?.payload !== payload) return;
+      decrypts.set(name, entry);
+      commit();
+    };
+    void getKey().then(
+      (key) =>
+        decryptValue(key, name, payload).then(
+          (plaintext) => {
+            settle({ payload, status: 'ok', plaintext });
+          },
+          (cause: unknown) => {
+            settle({ payload, status: 'failed' });
+            report(
+              new CookieManagerError('decrypt-failed', `Could not decrypt cookie "${name}"`, name, {
+                cause,
+              }),
+            );
+          },
+        ),
+      () => {
+        settle({ payload, status: 'failed' }); // getKey already reported why
+      },
+    );
   };
 
-  const build = (): CookieManagerState => {
-    const cookies: Record<string, string> = {};
+  const decryptEntry = (name: string, payload: string): DecryptEntry => {
+    const known = decrypts.get(name);
+    if (known?.payload === payload) return known;
+    if (!cryptoAvailable()) return { payload, status: 'failed' };
+    scheduleDecrypt(name, payload);
+    return { payload, status: 'pending' };
+  };
+
+  /**
+   * `live` is the real state. The other kind is the hydration snapshot: it may only contain what
+   * the server could have known, so no metadata and no decryption.
+   */
+  const build = (source: CookieJar, consentState: ConsentState, live: boolean) => {
+    const cookies = createCookieMap();
     const list: CookieInfo[] = [];
-    let pending = 0;
-    for (const name of Object.keys(raw).sort()) {
-      const value = raw[name] ?? '';
-      const m = meta.get(name);
+    let ready = true;
+    for (const name of Object.keys(source.values).sort()) {
+      const value = source.values[name] ?? '';
+      const m = live ? meta.get(name) : undefined;
+      const size = source.sizes.get(name);
+      const internal = name === consentConfig.cookieName;
+      const encrypted = encryptionEnabled && isEncryptedValue(value);
       let plain: string | undefined = value;
-      let encrypted = false;
-      let error: CookieInfo['error'];
-      let isPending = false;
-      if (isEncryptedValue(value) && encryptionEnabled) {
-        encrypted = true;
-        let entry = decrypts.get(name);
-        if (entry?.payload !== value) {
-          if (!isBrowser()) entry = { payload: value, status: 'pending' };
-          else if (cryptoAvailable()) {
-            scheduleDecrypt(name, value);
-            entry = decrypts.get(name);
-          }
-          entry ??= { payload: value, status: 'failed' };
-        }
+      let status: DecryptEntry['status'] = 'ok';
+      if (encrypted) {
+        const entry: DecryptEntry =
+          live && isBrowser() ? decryptEntry(name, value) : { payload: value, status: 'pending' };
+        status = entry.status;
         plain = entry.status === 'ok' ? entry.plaintext : undefined;
-        if (entry.status === 'pending') {
-          pending++;
-          isPending = true;
-        }
-        if (entry.status === 'failed') error = 'decrypt-failed';
+        if (status === 'pending') ready = false;
       }
       if (plain !== undefined) cookies[name] = plain;
-      const vendor = KNOWN_COOKIE_PATTERNS.find((p) => p.pattern.test(name))?.vendor;
       list.push({
         name,
         value: plain,
-        category: categoryOf(name),
+        category: internal
+          ? 'essential'
+          : (m?.category ?? options.categorize?.(name) ?? categorizeCookie(name) ?? 'unclassified'),
         managed: m !== undefined,
         encrypted,
-        bytes: byteLength(name) + 1 + byteLength(encodeValue(value)),
-        expiresAt: m ? m.expiresAt : undefined,
+        bytes: size?.bytes ?? 0,
+        duplicates: (size?.copies ?? 1) - 1,
+        // The consent record carries its own expiry, so that one is always known.
+        expiresAt: m ? m.expiresAt : internal ? (consentState.expiresAt ?? undefined) : undefined,
         path: m?.path,
         domain: m?.domain,
         secure: m?.secure,
         sameSite: m?.sameSite,
         partitioned: m?.partitioned,
         updatedAt: m?.updatedAt,
-        vendor,
-        internal: name === consentConfig.cookieName,
-        pending: isPending,
-        error,
+        vendor: vendorOf(name),
+        internal,
+        pending: status === 'pending',
+        error: status === 'failed' ? 'decrypt-failed' : undefined,
       });
     }
-    for (const name of decrypts.keys()) if (!Object.hasOwn(raw, name)) decrypts.delete(name);
     return {
       cookies,
       list,
-      consent,
-      ready: pending === 0,
+      consent: consentState,
+      ready,
+      hydrated: (live && isBrowser()) || options.initialCookies !== undefined,
       revision: revision++,
-    };
+    } satisfies CookieManagerState;
   };
 
-  // Hydration snapshot: what the server rendered with (`initialCookies`), or the first client read.
-  let serverState: CookieManagerState;
-  if (options.initialCookies !== undefined && isBrowser() && backend.kind !== 'memory') {
-    const clientRaw = raw;
-    const clientConsent = consent;
-    raw = initial;
-    consent = readConsent(raw[consentConfig.cookieName], consentConfig, gpc);
-    serverState = build();
-    raw = clientRaw;
-    consent = clientConsent;
-    state = build();
-  } else {
-    state = build();
-    serverState = state;
-  }
+  const serverState: CookieManagerState = build(initial, consentIn(initial, serverGpc), false);
+  let state: CookieManagerState = build(jar, consent, true);
 
-  const notify = () => {
-    for (const l of [...listeners]) l();
-  };
-  function commit() {
-    if (batchDepth > 0) {
-      dirty = true;
-      return;
+  /** The up-to-date state. Inside a batch this includes writes nobody was notified about yet. */
+  const current = (): CookieManagerState => {
+    if (stale) {
+      stale = false;
+      for (const name of decrypts.keys())
+        if (!Object.hasOwn(jar.values, name)) decrypts.delete(name);
+      state = build(jar, consent, true);
     }
-    dirty = false;
-    state = build();
-    notify();
-  }
+    return state;
+  };
 
   let channel: BroadcastChannel | undefined;
-  const broadcast = () => {
-    try {
+  let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Nothing tells us when a cookie runs out, so look again when the next one is due. */
+  const watchExpiry = () => {
+    clearTimeout(expiryTimer);
+    if (connections === 0 || options.sync === false || !isBrowser()) return;
+    const next = Math.min(...current().list.map((c) => c.expiresAt ?? Infinity));
+    if (next === Infinity) return;
+    // Max-Age is in full seconds, so the cookie can last up to a second longer than planned.
+    const delay = Math.max(next - Date.now(), 0) + 1000;
+    expiryTimer = setTimeout(
+      () => {
+        refresh();
+        watchExpiry();
+      },
+      Math.min(delay, MAX_TIMEOUT),
+    );
+  };
+
+  function commit() {
+    stale = true;
+    dirty = true;
+    if (batchDepth > 0) return;
+    dirty = false;
+    current();
+    if (unannounced) {
+      unannounced = false;
       channel?.postMessage({ type: 'changed' });
-    } catch {
-      // closed channel
     }
+    watchExpiry();
+    for (const l of [...listeners]) l();
+  }
+
+  /** Like {@link commit}, for changes made here that other tabs should pick up. */
+  const commitAndAnnounce = () => {
+    unannounced = true;
+    commit();
   };
 
   // ---------------------------------------------------------------------------------------------
   // reads
 
-  const get = (name: string): string | undefined => state.cookies[name];
-  const has = (name: string): boolean => Object.hasOwn(raw, name);
-  const getInfo = (name: string): CookieInfo | undefined => state.list.find((c) => c.name === name);
+  const get = (name: string): string | undefined => current().cookies[name];
+  const has = (name: string): boolean => Object.hasOwn(jar.values, name);
+  const getInfo = (name: string): CookieInfo | undefined =>
+    current().list.find((c) => c.name === name);
 
   const validationContext = () => ({
     // Secure / HTTPS rules only apply to real cookies.
@@ -385,17 +460,30 @@ export function createCookieManager(options: CookieManagerOptions = {}) {
     fromScript: true,
   });
 
+  /** Per-call options over the defaults. A per-call `expires` also beats a default `maxAge`. */
+  const withDefaults = <T extends CookieOptions>(opts: T): T => {
+    const merged = mergeDefined<T>(options.defaults as T | undefined, opts);
+    if (opts.expires !== undefined && opts.maxAge === undefined) delete merged.maxAge;
+    return merged;
+  };
+
   const validate = (
     name: string,
     value: unknown,
     opts: CookieOptions & { httpOnly?: boolean } = {},
-  ): ValidationIssue[] =>
-    validateCookie(
-      name,
-      value,
-      mergeDefined<CookieOptions & { httpOnly?: boolean }>(options.defaults, opts),
-      validationContext(),
-    );
+  ): ValidationIssue[] => {
+    const issues = validateCookie(name, value, withDefaults(opts), validationContext());
+    const looksLike = opts.category === 'essential' ? categorizeCookie(name) : undefined;
+    if (isOptional(looksLike)) {
+      const vendor = vendorOf(name);
+      issues.push({
+        severity: 'warning',
+        field: 'category',
+        message: `This looks like ${vendor ? `a ${vendor}` : `an "${looksLike}"`} cookie, but it's marked essential, so it's written without consent.`,
+      });
+    }
+    return issues;
+  };
 
   const allowed = (category: CookieCategory) =>
     category === 'essential' || consent.categories[category];
@@ -403,135 +491,175 @@ export function createCookieManager(options: CookieManagerOptions = {}) {
   // ---------------------------------------------------------------------------------------------
   // writes
 
+  /**
+   * Counts writes and deletes per name. Encryption is async, so it uses this to notice that
+   * something newer happened to the cookie in the meantime.
+   */
+  const operations = new Map<string, number>();
+  const nextOperation = (name: string): number => {
+    const id = (operations.get(name) ?? 0) + 1;
+    operations.set(name, id);
+    return id;
+  };
+
+  const reserved = (name: string): WriteResult | undefined =>
+    name === consentConfig.cookieName
+      ? fail('invalid-name', 'This name is reserved for the consent record.')
+      : undefined;
+
+  const refusal = (category: CookieCategory): WriteResult | undefined => {
+    if (allowed(category)) return undefined;
+    return fail(
+      'no-consent',
+      (consent.locked as readonly string[]).includes(category)
+        ? `"${category}" cookies are blocked by the browser's Global Privacy Control signal.`
+        : `No consent for "${category}" cookies.`,
+    );
+  };
+
   const write = (
     name: string,
     value: string,
     opts: CookieOptions & { httpOnly?: boolean },
-    flags: { encrypted: boolean; bypassConsent?: boolean },
+    encrypted = false,
   ): WriteResult => {
-    const prev = meta.get(name);
-    const category = opts.category ?? prev?.category ?? 'essential';
-    if (!flags.bypassConsent && !allowed(category)) {
-      return fail(
-        'no-consent',
-        (consent.locked as readonly string[]).includes(category)
-          ? `"${category}" cookies are blocked by the browser's Global Privacy Control signal.`
-          : `No consent for "${category}" cookies.`,
-      );
-    }
-    const issues = validate(name, value, opts);
-    const firstError = issues.find((i) => i.severity === 'error');
+    const category = opts.category ?? inferCategory(name) ?? 'essential';
+    const refused = refusal(category);
+    if (refused) return refused;
+    const firstError = validate(name, value, opts).find((i) => i.severity === 'error');
     if (firstError) return fail(firstError.reason ?? 'invalid-attribute', firstError.message);
 
-    const merged = mergeDefined<CookieOptions>(options.defaults, opts);
-    const sameSite = normalizeSameSite(merged.sameSite) ?? 'Lax';
-    const secure = merged.secure ?? (backend.kind === 'cookies' && isHttps());
+    const merged = withDefaults(opts);
     const attrs = {
       maxAge: merged.maxAge,
       expires: merged.maxAge === undefined ? merged.expires : undefined,
       path: merged.path ?? '/',
-      domain: merged.domain,
-      sameSite,
-      secure,
+      domain: normalizeDomain(merged.domain),
+      sameSite: normalizeSameSite(merged.sameSite) ?? 'Lax',
+      secure: merged.secure ?? (backend.kind === 'cookies' && isHttps()),
       partitioned: merged.partitioned ?? false,
     };
-    const expiresAt =
+    const now = Date.now();
+    const requested =
       attrs.maxAge !== undefined
-        ? Date.now() + attrs.maxAge * 1000
+        ? now + attrs.maxAge * 1000
         : attrs.expires !== undefined
           ? new Date(attrs.expires).getTime()
           : null;
+    const expiresAt =
+      requested === null ? null : Math.min(requested, now + MAX_COOKIE_LIFETIME_SECONDS * 1000);
+    const expired = expiresAt !== null && expiresAt <= now;
 
-    let stuck: boolean;
+    nextOperation(name);
+    let stored: ReturnType<Backend['write']>;
     try {
-      stuck = backend.write(name, value, attrs);
+      stored = backend.write(name, value, attrs);
     } catch (cause) {
       report(new CookieManagerError('storage-error', `Failed to write "${name}"`, name, { cause }));
       return fail('storage-error', `Storage threw while writing "${name}".`);
     }
-    const expired = expiresAt !== null && expiresAt <= Date.now();
-    if (!stuck && !expired) {
+    if (stored === false && !expired) {
       return fail(
         'rejected-by-browser',
         `The browser didn't store "${name}". Check third-party cookie blocking, the domain and the Secure flag.`,
       );
     }
 
-    const visibleHere =
-      backend.kind !== 'cookies' ||
-      typeof location === 'undefined' ||
-      pathMatches(attrs.path, location.pathname);
+    // Read the jar again instead of assuming: another copy with a longer path can hide this one.
+    rereadAfter(name);
     if (expired) {
-      const { [name]: _removed, ...rest } = raw;
-      raw = rest;
-      meta.delete(name);
-    } else if (!visibleHere) {
-      log('set', name, 'on another path; not readable from this page');
-      return OK;
+      meta.delete([{ name, path: attrs.path, domain: attrs.domain }]);
     } else {
-      raw = { ...raw, [name]: value };
-      meta.set(name, {
+      meta.set({
+        name,
         category,
         path: attrs.path,
         domain: attrs.domain,
         secure: attrs.secure,
-        sameSite,
+        sameSite: attrs.sameSite,
         partitioned: attrs.partitioned,
         expiresAt,
-        encrypted: flags.encrypted,
-        updatedAt: Date.now(),
+        encrypted,
+        updatedAt: now,
+        readable: stored === true,
       });
     }
-    persistMeta();
-    log('set', name, attrs);
-    commit();
-    broadcast();
-    return OK;
+    log('set', name, attrs, stored);
+    commitAndAnnounce();
+    return stored === 'unreadable' && !expired ? UNVERIFIED : OK;
   };
 
-  const set = (name: string, value: string, opts: CookieOptions = {}): WriteResult => {
-    if (name === consentConfig.cookieName)
-      return fail('invalid-name', 'This name is reserved for the consent record.');
-    return write(name, value, opts, { encrypted: false });
-  };
+  /**
+   * Write a cookie. Without a `category` it's inferred (last write, `categorize`, known vendors,
+   * name prefix) and falls back to `essential`.
+   */
+  const set = (name: string, value: string, opts: CookieOptions = {}): WriteResult =>
+    reserved(name) ?? write(name, value, opts);
 
-  const removeRaw = (name: string, opts?: { path?: string; domain?: string }) => {
-    const m = meta.get(name);
-    backend.remove(name, { path: opts?.path ?? m?.path, domain: opts?.domain ?? m?.domain });
-    if (
-      backend.kind === 'cookies' &&
-      typeof location !== 'undefined' &&
-      backend.readAll()[name] !== undefined
-    ) {
-      // Unknown attributes (a cookie set by a script or the server): try every path/domain it could have.
-      const paths = ['/'];
-      const segments = location.pathname.split('/').filter(Boolean);
-      for (let i = 1; i <= segments.length; i++) paths.push('/' + segments.slice(0, i).join('/'));
-      const domains = [
-        undefined,
-        ...domainCandidates(location.hostname),
-        ...domainCandidates(location.hostname).map((d) => '.' + d),
-      ];
+  /** Delete a cookie whose attributes are unknown, by trying every path and domain it could have. */
+  const removeEverywhere = (name: string) => {
+    // Both URLs matter: browsers differ in which one they match cookies against after pushState.
+    const loaded = performance.getEntriesByType('navigation')[0]?.name;
+    const paths = new Set(['/']);
+    for (const pathname of [location.pathname, loaded ? new URL(loaded).pathname : '/']) {
+      const segments = pathname.split('/').filter(Boolean);
+      segments.forEach((_, i) => {
+        const path = `/${segments.slice(0, i + 1).join('/')}`;
+        paths.add(path).add(`${path}/`);
+      });
+    }
+    for (const partitioned of secureContext() ? [false, true] : [false]) {
       for (const path of paths)
-        for (const domain of domains) backend.remove(name, { path, domain });
+        for (const domain of [undefined, ...domainCandidates(location.hostname)])
+          backend.remove(name, { path, domain, partitioned });
+      if (!Object.hasOwn(backend.readAll(), name)) return;
     }
   };
 
-  const remove = (name: string, opts?: { path?: string; domain?: string }): WriteResult => {
-    if (!has(name)) return OK;
-    removeRaw(name, opts);
-    const stillThere = backend.readAll()[name] !== undefined;
-    raw = backend.readAll();
-    meta.delete(name);
-    persistMeta();
-    commit();
-    broadcast();
-    return stillThere
-      ? fail(
-          'rejected-by-browser',
-          `"${name}" is still present. It was probably set with a path or domain this page can't reach.`,
-        )
-      : OK;
+  /**
+   * Delete a cookie. By default every copy this page can reach goes. With `path` or `domain`, only
+   * that exact one does.
+   */
+  const remove = (name: string, opts: { path?: string; domain?: string } = {}): WriteResult => {
+    nextOperation(name);
+    const copiesBefore = jar.sizes.get(name)?.copies ?? 0;
+    const domain = normalizeDomain(opts.domain);
+    const exact = opts.path !== undefined || domain !== undefined;
+    const known = meta
+      .all(name)
+      .filter(
+        (m) =>
+          (opts.path === undefined || m.path === opts.path) &&
+          (domain === undefined || m.domain === domain),
+      );
+    if (!exact && known.length === 0 && copiesBefore === 0) return OK;
+
+    const targets =
+      exact && known.length === 0
+        ? [{ name, path: opts.path ?? '/', domain, readable: false }]
+        : known;
+    for (const target of targets) backend.remove(name, target);
+    if (
+      !exact &&
+      backend.kind === 'cookies' &&
+      isBrowser() &&
+      Object.hasOwn(backend.readAll(), name)
+    )
+      removeEverywhere(name);
+
+    rereadAfter(name);
+    const copies = jar.sizes.get(name)?.copies ?? 0;
+    const unconfirmed = targets.some((t) => !t.readable);
+    if (exact ? copies >= copiesBefore && copies > 0 && !unconfirmed : copies > 0) {
+      commit();
+      return fail(
+        'rejected-by-browser',
+        `"${name}" is still present. It was probably set with a path or domain this page can't reach.`,
+      );
+    }
+    meta.delete(targets);
+    commitAndAnnounce();
+    return unconfirmed ? UNVERIFIED : OK;
   };
 
   /** Attributes this app used last time for `name`, overridden by `opts`. Keeps expiry as an absolute date. */
@@ -564,6 +692,7 @@ export function createCookieManager(options: CookieManagerOptions = {}) {
     return set(name, value, remembered(name, opts));
   };
 
+  /** Group changes into one notification. Reads inside see the writes made so far. */
   const batch = <T>(fn: () => T): T => {
     batchDepth++;
     try {
@@ -583,18 +712,25 @@ export function createCookieManager(options: CookieManagerOptions = {}) {
   const removeMany = (names: readonly string[]): Record<string, WriteResult> =>
     batch(() => Object.fromEntries(names.map((n) => [n, remove(n)])));
 
-  /** Remove every readable cookie except the consent record. */
-  const clear = (): void => {
-    batch(() => {
-      for (const name of Object.keys(raw)) if (name !== consentConfig.cookieName) remove(name);
-    });
-  };
+  /** Remove every cookie this page can reach except the consent record. */
+  const clear = (): Record<string, WriteResult> =>
+    removeMany(
+      [...new Set([...Object.keys(jar.values), ...meta.names()])].filter(
+        (name) => name !== consentConfig.cookieName,
+      ),
+    );
 
+  /**
+   * Write an AES-GCM encrypted cookie, keeping the attributes it had. If the same cookie is written
+   * or removed again before encryption finishes, the newer call wins and this one returns `superseded`.
+   */
   const setEncrypted = async (
     name: string,
     value: string,
     opts: CookieOptions = {},
   ): Promise<WriteResult> => {
+    const denied = reserved(name);
+    if (denied) return denied;
     opts = remembered(name, opts);
     if (!encryptionEnabled)
       return fail(
@@ -606,91 +742,138 @@ export function createCookieManager(options: CookieManagerOptions = {}) {
         'encryption-unavailable',
         'Web Crypto is unavailable (an HTTPS page is required).',
       );
-    const category = opts.category ?? meta.get(name)?.category ?? 'essential';
-    if (!allowed(category)) return fail('no-consent', `No consent for "${category}" cookies.`);
-    const pre = validate(name, value, opts).find(
+    const refused = refusal(opts.category ?? inferCategory(name) ?? 'essential');
+    if (refused) return refused;
+    const invalid = validate(name, value, opts).find(
       (i) => i.severity === 'error' && i.reason !== 'too-large',
     );
-    if (pre) return fail(pre.reason ?? 'invalid-attribute', pre.message);
+    if (invalid) return fail(invalid.reason ?? 'invalid-attribute', invalid.message);
+
+    const operation = nextOperation(name);
+    let key: CryptoKey;
+    try {
+      key = await getKey();
+    } catch {
+      return fail('encryption-unavailable', 'The encryption key could not be loaded.');
+    }
     let payload: string;
     try {
-      payload = await encryptValue(await getKey(), name, value);
+      payload = await encryptValue(key, name, value);
     } catch (cause) {
       report(
         new CookieManagerError('encrypt-failed', `Could not encrypt "${name}"`, name, { cause }),
       );
       return fail('encryption-unavailable', 'Encryption failed.');
     }
+    if (operations.get(name) !== operation)
+      return fail('superseded', `"${name}" was written or removed again in the meantime.`);
+
+    const previous = decrypts.get(name);
     decrypts.set(name, { payload, status: 'ok', plaintext: value });
-    return write(name, payload, opts, { encrypted: true });
+    const result = write(name, payload, opts, true);
+    if (!result.ok) {
+      if (previous) decrypts.set(name, previous);
+      else decrypts.delete(name);
+    }
+    return result;
   };
 
   // ---------------------------------------------------------------------------------------------
   // consent
 
-  const purgeDisallowed = () => {
-    if (!consentConfig.purgeOnRevoke) return;
-    batch(() => {
-      for (const name of Object.keys(raw)) {
-        const category = categoryOf(name);
-        if (category !== 'unclassified' && !allowed(category)) {
-          log('purge', name, category);
-          remove(name);
-        }
-      }
+  /** Delete everything whose category isn't allowed, including cookies on paths this page can't read. */
+  const purgeDisallowed = (): Record<string, WriteResult> => {
+    if (!consentConfig.purgeOnRevoke) return {};
+    const names = [...new Set([...Object.keys(jar.values), ...meta.names()])].filter((name) => {
+      if (name === consentConfig.cookieName) return false;
+      const category = inferCategory(name);
+      return category !== undefined && !allowed(category);
     });
+    if (names.length) log('purge', names);
+    return removeMany(names);
+  };
+
+  const reportedViolations = new Set<string>();
+
+  /**
+   * Hold other scripts to the decision too. Cookies that appear without consent are reported, and
+   * deleted once the visitor has decided.
+   */
+  const enforce = () => {
+    const violations: Omit<ConsentViolation, 'removed'>[] = [];
+    for (const name of Object.keys(jar.values)) {
+      if (name === consentConfig.cookieName || meta.get(name) || reportedViolations.has(name))
+        continue;
+      const category = inferCategory(name);
+      if (isOptional(category) && !allowed(category))
+        violations.push({ name, category, vendor: vendorOf(name) });
+    }
+    const removed = consent.status === 'decided' ? purgeDisallowed() : {};
+    for (const violation of violations) {
+      reportedViolations.add(violation.name);
+      callback('consent.onViolation', () =>
+        handlers.onViolation?.({ ...violation, removed: removed[violation.name]?.ok === true }),
+      );
+    }
   };
 
   const applyConsent = (next: ConsentState) => {
     const previous = consent;
     consent = next;
-    purgeDisallowed();
-    commit();
-    try {
-      handlers.onConsentChange?.(next, previous);
-    } catch (cause) {
-      report(
-        new CookieManagerError('callback-failed', 'consent.onChange threw', undefined, { cause }),
-      );
-    }
+    consentRecord = jar.values[consentConfig.cookieName];
+    batch(() => {
+      purgeDisallowed();
+      commit();
+    });
+    callback('consent.onChange', () => handlers.onConsentChange?.(next, previous));
   };
 
-  const setConsent = (input: ConsentInput, source = 'api'): void => {
-    const { state: next, serialized } = decideConsent(consent, input, source, consentConfig);
-    batch(() => {
-      write(
-        consentConfig.cookieName,
-        serialized,
-        {
-          maxAge: Math.round(consentConfig.maxAgeMs / 1000),
-          sameSite: 'Lax',
-          category: 'essential',
-        },
-        { encrypted: false, bypassConsent: true },
-      );
+  /**
+   * Record a decision. Categories you leave out keep their value. The decision applies right away;
+   * the result tells you whether the record itself could be stored for the next visit.
+   */
+  const setConsent = (input: ConsentInput, source = 'api'): WriteResult => {
+    const { state: next, serialized } = decideConsent(
+      consent,
+      input,
+      // `onClick={acceptAll}` passes a click event here.
+      typeof source === 'string' ? source : 'api',
+      consentConfig,
+    );
+    const result = batch(() => {
+      const stored = write(consentConfig.cookieName, serialized, {
+        maxAge: Math.round(consentConfig.maxAgeMs / 1000),
+        path: '/',
+        sameSite: 'Lax',
+        category: 'essential',
+      });
       applyConsent(next);
+      return stored;
     });
-    broadcast();
+    if (!result.ok) {
+      report(
+        new CookieManagerError(
+          'storage-error',
+          `The consent record could not be stored: ${result.message}`,
+          consentConfig.cookieName,
+        ),
+      );
+    }
+    return result;
   };
 
   const all = (on: boolean): ConsentInput =>
     Object.fromEntries(OPTIONAL_CATEGORIES.map((c) => [c, on]));
-  const acceptAll = (source = 'banner') => {
-    setConsent(all(true), source);
-  };
-  const rejectAll = (source = 'banner') => {
-    setConsent(all(false), source);
-  };
+  const acceptAll = (source = 'banner'): WriteResult =>
+    setConsent(all(true), typeof source === 'string' ? source : 'banner');
+  const rejectAll = (source = 'banner'): WriteResult =>
+    setConsent(all(false), typeof source === 'string' ? source : 'banner');
   /** Forget the decision, so `status` returns to `pending` and the banner shows again. */
-  const resetConsent = () => {
-    if (has(consentConfig.cookieName)) {
-      removeRaw(consentConfig.cookieName);
-      raw = backend.readAll();
-      meta.delete(consentConfig.cookieName);
-      persistMeta();
-    }
-    applyConsent(readConsent(undefined, consentConfig, gpc));
-    broadcast();
+  const resetConsent = (): void => {
+    batch(() => {
+      remove(consentConfig.cookieName);
+      applyConsent(readConsent(undefined, consentConfig, gpc));
+    });
   };
   const hasConsent = (category: CookieCategory) => allowed(category);
 
@@ -698,25 +881,24 @@ export function createCookieManager(options: CookieManagerOptions = {}) {
   // sync
 
   /** Re-read the jar. Called automatically on external changes; call it yourself after a `fetch` that sets cookies. */
-  const refresh = (): void => {
-    const next = backend.readAll();
-    if (shallowEqual(next, raw)) return;
-    const consentChanged = next[consentConfig.cookieName] !== raw[consentConfig.cookieName];
-    raw = next;
-    let metaChanged = false;
-    for (const name of meta.keys()) {
-      if (!Object.hasOwn(raw, name)) {
-        meta.delete(name);
-        metaChanged = true;
-      }
+  function refresh(): void {
+    // Metadata first, then the jar; see MetaStore.prune.
+    const metaChanged = meta.reload();
+    const next = readJar();
+    const pruned = meta.prune((name) => Object.hasOwn(next.values, name));
+    if (!foreignChanges && !metaChanged && !pruned && sameJar(next, jar)) return;
+    foreignChanges = false;
+    jar = next;
+    if (jar.values[consentConfig.cookieName] !== consentRecord) {
+      applyConsent(consentIn(jar, gpc));
+    } else {
+      batch(() => {
+        commit();
+        enforce();
+      });
     }
-    if (metaChanged) persistMeta();
-    if (consentChanged)
-      applyConsent(readConsent(raw[consentConfig.cookieName], consentConfig, gpc));
-    else commit();
-  };
+  }
 
-  let connections = 0;
   let teardown: (() => void) | undefined;
 
   /** Start listening for external changes. Returns a disconnect function. Safe to call more than once (ref-counted). */
@@ -752,10 +934,12 @@ export function createCookieManager(options: CookieManagerOptions = {}) {
         if (document.visibilityState === 'visible') queueRefresh();
       };
       window.addEventListener('focus', queueRefresh);
+      window.addEventListener('pageshow', queueRefresh); // back/forward cache
       document.addEventListener('visibilitychange', onVisible);
       if (backend.kind === 'localStorage') window.addEventListener('storage', queueRefresh);
       cleanups.push(() => {
         window.removeEventListener('focus', queueRefresh);
+        window.removeEventListener('pageshow', queueRefresh);
         document.removeEventListener('visibilitychange', onVisible);
         window.removeEventListener('storage', queueRefresh);
       });
@@ -763,7 +947,8 @@ export function createCookieManager(options: CookieManagerOptions = {}) {
         for (const c of cleanups) c();
       };
       refresh();
-      if (consent.status === 'decided') purgeDisallowed();
+      enforce();
+      watchExpiry();
     }
     let disconnected = false;
     return () => {
@@ -773,17 +958,18 @@ export function createCookieManager(options: CookieManagerOptions = {}) {
       if (connections === 0) {
         teardown?.();
         teardown = undefined;
+        clearTimeout(expiryTimer);
       }
     };
   };
 
   /** Resolves once every encrypted cookie has been decrypted (or failed). */
   const whenReady = (): Promise<void> =>
-    state.ready
+    current().ready
       ? Promise.resolve()
       : new Promise((resolve) => {
           const unsubscribe = subscribe(() => {
-            if (state.ready) {
+            if (current().ready) {
               unsubscribe();
               resolve();
             }
@@ -794,9 +980,9 @@ export function createCookieManager(options: CookieManagerOptions = {}) {
   // utilities
 
   const getBudget = (): BudgetReport => {
-    const sizes = state.list.map((c) => ({ name: c.name, bytes: c.bytes }));
-    const headerBytes =
-      sizes.reduce((sum, c) => sum + c.bytes, 0) + Math.max(0, sizes.length - 1) * 2;
+    const { list } = current();
+    const sizes = list.map((c) => ({ name: c.name, bytes: c.bytes }));
+    const { headerBytes } = jar;
     const percent = (headerBytes / headerBudget) * 100;
     return {
       headerBytes,
@@ -807,88 +993,28 @@ export function createCookieManager(options: CookieManagerOptions = {}) {
       perCookieLimit: COOKIE_MAX_BYTES,
       largest: [...sizes].sort((a, b) => b.bytes - a.bytes).slice(0, 5),
       nearLimit: sizes.filter((c) => c.bytes >= COOKIE_MAX_BYTES * 0.9).map((c) => c.name),
+      duplicated: list.filter((c) => c.duplicates > 0).map((c) => c.name),
     };
   };
 
-  interface ExportedCookie {
-    name: string;
-    value: string;
-    category?: CookieCategory | undefined;
-    expiresAt?: number | null | undefined;
-    path?: string | undefined;
-    sameSite?: SameSite | undefined;
-    secure?: boolean | undefined;
-  }
-
   /** JSON snapshot of plain (non-encrypted, non-internal) cookies, with categories and attributes. */
-  const exportCookies = (): string =>
-    JSON.stringify(
-      {
-        format: 'react-cookie-manager',
-        version: 2,
-        exportedAt: new Date().toISOString(),
-        cookies: state.list
-          .filter((c) => !c.internal && !c.encrypted && c.value !== undefined)
-          .map((c): ExportedCookie => ({
-            name: c.name,
-            value: c.value ?? '',
-            category: c.category === 'unclassified' ? undefined : c.category,
-            expiresAt: c.expiresAt,
-            path: c.path,
-            sameSite: c.sameSite,
-            secure: c.secure,
-          })),
-      },
-      null,
-      2,
-    );
+  const exportCookies = (): string => serializeExport(current().list);
 
-  /** Import a snapshot from {@link exportCookies}, or a flat `{ name: value }` object (v1 format). Consent still applies. */
+  /**
+   * Import a snapshot from {@link exportCookies}, or a flat `{ name: value }` object (v1 format).
+   * Consent still applies. An unreadable file gives a single failure under the key `''`.
+   */
   const importCookies = (json: string): Record<string, WriteResult> => {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(json);
-    } catch {
-      return { '': fail('invalid-value', 'Not valid JSON.') };
-    }
-    const entries: ExportedCookie[] = [];
-    if (
-      typeof parsed === 'object' &&
-      parsed !== null &&
-      Array.isArray((parsed as { cookies?: unknown }).cookies)
-    ) {
-      for (const c of (parsed as { cookies: unknown[] }).cookies) {
-        if (
-          typeof c === 'object' &&
-          c !== null &&
-          typeof (c as ExportedCookie).name === 'string' &&
-          typeof (c as ExportedCookie).value === 'string'
-        ) {
-          entries.push(c as ExportedCookie);
-        }
-      }
-    } else if (typeof parsed === 'object' && parsed !== null) {
-      for (const [name, value] of Object.entries(parsed))
-        if (typeof value === 'string') entries.push({ name, value });
-    } else {
-      return { '': fail('invalid-value', 'Expected an object.') };
-    }
-    const categories = new Set<string>(['essential', ...OPTIONAL_CATEGORIES]);
+    const entries = parseImport(json);
+    if (typeof entries === 'string') return { '': fail('invalid-value', entries) };
+    const now = Date.now();
     return batch(() =>
       Object.fromEntries(
-        entries.map((c) => {
-          if (typeof c.expiresAt === 'number' && c.expiresAt <= Date.now()) return [c.name, OK];
-          return [
-            c.name,
-            set(c.name, c.value, {
-              category: c.category && categories.has(c.category) ? c.category : 'essential',
-              ...(typeof c.expiresAt === 'number' && { expires: c.expiresAt }),
-              ...(typeof c.path === 'string' && { path: c.path }),
-              ...(c.sameSite && { sameSite: c.sameSite }),
-              ...(typeof c.secure === 'boolean' && { secure: c.secure }),
-            }),
-          ];
-        }),
+        entries.map(({ name, value, options: opts }) => [
+          name,
+          // Already expired in the file: nothing to restore.
+          typeof opts.expires === 'number' && opts.expires <= now ? OK : set(name, value, opts),
+        ]),
       ),
     );
   };
@@ -915,9 +1041,9 @@ export function createCookieManager(options: CookieManagerOptions = {}) {
   return {
     // state
     subscribe,
-    getState: (): CookieManagerState => state,
-    /** Initial state, used as the hydration snapshot. */
-    getServerState: (): CookieManagerState => serverState,
+    getState: current,
+    /** What the server rendered with. React uses it on the server and while hydrating. */
+    getServerState: (): CookieManagerState => (isBrowser() ? serverState : current()),
     get storage(): StorageMechanism {
       return backend.kind;
     },
@@ -926,9 +1052,9 @@ export function createCookieManager(options: CookieManagerOptions = {}) {
     // reads
     get,
     has,
-    getAll: () => state.cookies,
+    getAll: () => current().cookies,
     getInfo,
-    list: () => state.list,
+    list: () => current().list,
     validate,
     getBudget,
     // writes

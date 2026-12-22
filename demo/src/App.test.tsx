@@ -27,10 +27,43 @@ describe('demo app', () => {
     expect(await screen.findByText('invalid-name')).toBeInTheDocument();
   });
 
+  it('ties errors to their field', async () => {
+    render(<App />);
+    const name = screen.getByLabelText('Name');
+    await userEvent.type(name, 'bad name');
+    expect(name).toBeInvalid();
+    expect(name).toHaveAccessibleDescription(/invalid-name/);
+  });
+
+  it('skips to the content without leaving the page', async () => {
+    window.location.hash = '#/consent';
+    render(<App />);
+    await userEvent.click(screen.getByRole('link', { name: 'Skip to content' }));
+    expect(screen.getByRole('main')).toHaveFocus();
+    expect(screen.getByRole('heading', { level: 1, name: 'Consent' })).toBeInTheDocument();
+    window.location.hash = '';
+  });
+
+  it('switches the theme with the arrow keys and reports the guard at work', async () => {
+    window.location.hash = '#/playground';
+    render(<App />);
+    screen.getByRole('radio', { name: 'System theme' }).focus();
+    await userEvent.keyboard('{ArrowRight}');
+    expect(screen.getByRole('radio', { name: 'Dark theme' })).toBeChecked();
+    expect(document.documentElement.dataset.theme).toBe('dark');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Reject all' }));
+    await userEvent.click(screen.getByRole('button', { name: /let a script set _ga/i }));
+    expect(await screen.findByText('deleted')).toBeInTheDocument();
+    expect(document.cookie).not.toContain('_ga');
+    window.location.hash = '';
+  });
+
   it('navigates between pages via the hash', async () => {
     render(<App />);
     await userEvent.click(screen.getByRole('link', { name: 'Consent' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Consent' })).toBeInTheDocument();
+    expect(document.title).toMatch(/^Consent/);
     expect(screen.getByRole('link', { name: 'Consent' })).toHaveAttribute('aria-current', 'page');
     window.location.hash = '';
   });

@@ -137,7 +137,7 @@ export function CookieTable({ onEdit }: { onEdit: (cookie: CookieInfo) => void }
         </div>
       ) : (
         <div className="table-wrap">
-          <table className="table">
+          <table className="table cookie-table">
             <thead>
               <tr>
                 <th scope="col">Name</th>
@@ -175,12 +175,21 @@ export function CookieTable({ onEdit }: { onEdit: (cookie: CookieInfo) => void }
                             {c.vendor ?? 'external'}
                           </Badge>
                         )}
+                        {c.duplicates > 0 && (
+                          <Badge
+                            tone="danger"
+                            title="The same name exists with another path or domain. All copies are sent, and which one a server reads is undefined."
+                          >
+                            {c.duplicates + 1} copies
+                          </Badge>
+                        )}
                         {c.secure && <Badge>Secure</Badge>}
+                        {c.partitioned && <Badge>Partitioned</Badge>}
                         {c.sameSite && c.sameSite !== 'Lax' && <Badge>SameSite={c.sameSite}</Badge>}
                       </div>
                     </div>
                   </th>
-                  <td>
+                  <td data-label="Value">
                     <span className="cell-value mono" title={c.value}>
                       {c.pending ? (
                         'decrypting…'
@@ -193,10 +202,10 @@ export function CookieTable({ onEdit }: { onEdit: (cookie: CookieInfo) => void }
                       )}
                     </span>
                   </td>
-                  <td>
+                  <td data-label="Category">
                     <CategoryBadge category={c.category} />
                   </td>
-                  <td className="nowrap">
+                  <td data-label="Expires" className="nowrap">
                     {c.expiresAt === undefined ? (
                       <span className="muted">unknown</span>
                     ) : c.expiresAt === null ? (
@@ -210,8 +219,10 @@ export function CookieTable({ onEdit }: { onEdit: (cookie: CookieInfo) => void }
                       </time>
                     )}
                   </td>
-                  <td className="num nowrap">{formatBytes(c.bytes)}</td>
-                  <td>
+                  <td data-label="Size" className="num nowrap">
+                    {formatBytes(c.bytes)}
+                  </td>
+                  <td className="cell-actions">
                     <div className="row-actions">
                       <button
                         className="icon-btn"
@@ -259,8 +270,14 @@ export function CookieTable({ onEdit }: { onEdit: (cookie: CookieInfo) => void }
               className="btn btn-danger"
               value="confirm"
               onClick={() => {
-                manager.clear();
-                notify('success', 'Cleared all cookies');
+                const kept = Object.entries(manager.clear()).filter(([, r]) => !r.ok);
+                if (kept.length === 0) notify('success', 'Cleared all cookies');
+                else
+                  notify(
+                    'error',
+                    `${kept.length} could not be deleted`,
+                    kept.map(([name]) => name).join(', '),
+                  );
               }}
             >
               Delete all
